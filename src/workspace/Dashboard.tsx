@@ -1,0 +1,166 @@
+import { tools, type ToolId } from "./catalog";
+import type { useWorkspacePrefs } from "./preferences";
+import type { Page } from "./tabs";
+
+const icons = {
+  Home: "M3 10 12 3l9 7v10H15v-7H9v7H3Z",
+  "All tools": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  Favorites: "M12 2 15 8.6 22 9.2 16.7 14l1.6 7-6.3-3.7L5.7 21l1.6-7L2 9.2l7-.6Z",
+  Recent: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2",
+  Images: "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-6 5 6M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
+  Video: "M3 5h13v14H3zM16 10l5-3v10l-5-3Z",
+  Design: "m12 4 8 8-4 8L3 21 4 8ZM3 21l7-7M10 4l3-3 10 10-3 3M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  "Files & PDFs": "M2 6a2 2 0 0 1 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20",
+  Text: "M3 6V4h18v2M12 4v16M8 20h8",
+  crop: "M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",
+  pdf: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6M9 17h4",
+  vcompress: "M3 3l6 6M3 9h6V3M21 21l-6-6M15 21v-6h6M15 9l6-6M15 3v6h6M9 15l-6 6M3 15h6v6",
+  upload: "M12 16V3M7 8l5-5 5 5M3 14v5q0 2 2 2h14q2 0 2-2v-5",
+  panel: "M3 4h18v16H3zM9 4v16",
+  next: "M9 6l6 6-6 6",
+  close: "M6 6l12 12M18 6 6 18",
+};
+
+const byId = new Map(tools.map(tool => [tool.id, tool]));
+
+export function Icon({ name, size = 17, filled = false }: {
+  name: keyof typeof icons | ToolId; size?: number; filled?: boolean;
+}) {
+  const key = name in icons ? name as keyof typeof icons : byId.get(name as ToolId)!.category;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill={filled ? "currentColor" : "none"}
+      stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d={icons[key]} />
+    </svg>
+  );
+}
+
+const waves = (
+  <svg className="ws-waves" preserveAspectRatio="none" viewBox="0 0 460 120" aria-hidden="true">
+    <defs>
+      <linearGradient id="wave">
+        <stop stopColor="var(--primary)" stopOpacity="0" />
+        <stop offset=".43" stopColor="var(--primary)" />
+        <stop offset=".78" stopColor="var(--secondary)" />
+        <stop offset="1" stopColor="var(--ws-violet)" />
+      </linearGradient>
+    </defs>
+    {Array.from({ length: 42 }, (_, i) => (
+      <path key={i} fill="none" stroke="url(#wave)" strokeWidth=".85" opacity=".65"
+        d={`M-5 ${57+i*2} C125 ${145-i*2.9} 151 ${18+i*3.4} 232 ${49+i*1.5} S359 ${-58+i*4.1} 470 ${27+i*2.35}`} />
+    ))}
+  </svg>
+);
+
+type DashboardProps = {
+  page: Page;
+  prefs: ReturnType<typeof useWorkspacePrefs>[0];
+  setPrefs: ReturnType<typeof useWorkspacePrefs>[1];
+  visit(page: Page): void;
+  open(id: ToolId): void;
+};
+
+export function Dashboard({ page, prefs, setPrefs, visit, open }: DashboardProps) {
+  const isHome = page === "Home";
+  const favorites = prefs.favorites.map(id => byId.get(id)!);
+  const entries = isHome ? favorites.slice(0, 4) : page === "Favorites" ? favorites
+    : tools.filter(tool => page === "All tools" || tool.category === page);
+  const recent = isHome ? prefs.recent.slice(0, 3) : prefs.recent;
+
+  function toggleFavorite(id: ToolId) {
+    setPrefs(prev => ({
+      ...prev,
+      favorites: prev.favorites.includes(id)
+        ? prev.favorites.filter(item => item !== id)
+        : [...prev.favorites, id],
+    }));
+  }
+
+  return (
+    <div className="ws-dashboard">
+      <h1>{page === "Recent" ? "Recent files" : page}</h1>
+      {isHome && <>
+        <div className="ws-drop">
+          {waves}
+          <span className="ws-icon"><Icon name="upload" size={23} /></span>
+          <div>
+            <h2>Drop a file or folder here</h2>
+            <p>See which tools can work with it.</p>
+          </div>
+          <button className="ws-browse" disabled>Browse</button>
+        </div>
+        <div className="ws-heading">
+          <h2>Favorites</h2>
+          <button aria-label="Explore all tools" onClick={() => visit("All tools")}>All tools <Icon name="next" size={14} /></button>
+        </div>
+      </>}
+      {page !== "Recent" && (
+        <div className="ws-grid">
+          {entries.map(tool => {
+            const starred = prefs.favorites.includes(tool.id);
+            const action = `${starred ? "Unfavorite" : "Favorite"} ${tool.name}`;
+            return (
+              <div key={tool.id} className="ws-tile">
+                <button className="ws-card" aria-label={tool.name} aria-describedby={`purpose-${tool.id}`} onClick={() => open(tool.id)}>
+                  <span className="ws-icon" data-category={tool.category}><Icon name={tool.id} size={22} /></span>
+                  <strong>{tool.name}</strong>
+                  <small id={`purpose-${tool.id}`}>{tool.purpose}</small>
+                </button>
+                <button className="ws-star" aria-label={action} title={action} aria-pressed={starred}
+                  onClick={() => toggleFavorite(tool.id)}><Icon name="Favorites" size={16} filled={starred} /></button>
+              </div>
+            );
+          })}
+          {!entries.length && (
+            <div className="ws-empty">
+              <p>Select the star on a tool to add it here.</p>
+              {!isHome && <button onClick={() => visit("All tools")}>Explore all tools <Icon name="next" size={14} /></button>}
+            </div>
+          )}
+        </div>
+      )}
+      {isHome && (
+        <div className="ws-heading">
+          <h2>Recent files</h2>
+          <button onClick={() => visit("Recent")}>View all <Icon name="next" size={14} /></button>
+        </div>
+      )}
+      {page === "Recent" && (
+        <div className="ws-heading">
+          <label>
+            <input type="checkbox" checked={prefs.history}
+              onChange={() => setPrefs(prev => ({ ...prev, history: !prev.history, recent: [] }))} />
+            Remember recent files
+          </label>
+          <button disabled={!prefs.recent.length} onClick={() => setPrefs(prev => ({ ...prev, recent: [] }))}>
+            Clear recent files
+          </button>
+        </div>
+      )}
+      {(isHome || page === "Recent") && (
+        <div className="ws-files">
+          {recent.map(({ path, at, tool }) => {
+            const name = path.split(/[\\/]/).pop() || path;
+            const entry = byId.get(tool)!;
+            const date = new Date(at);
+            return (
+              <div key={path} className="ws-file">
+                <span className="ws-icon" data-category={entry.category}><Icon name={tool} /></span>
+                <span title={path}>{name}</span>
+                <span>{entry.name}</span>
+                <time dateTime={date.toISOString()}>{date.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</time>
+                <button className="ws-close" aria-label={`Remove ${name} from recent files`}
+                  onClick={() => setPrefs(prev => ({ ...prev, recent: prev.recent.filter(item => item.path !== path) }))}>
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            );
+          })}
+          {!recent.length && (
+            <p className="ws-empty">{prefs.history ? "No recent files. Files and folders you open will appear here." : "Recent file history is off."}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

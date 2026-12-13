@@ -8,35 +8,33 @@ describe("App shell", () => {
     expect(screen.getByText("CipherLoom")).toBeInTheDocument();
   });
 
-  it("renders all 8 tab buttons", () => {
+  it("starts on Home with no tool tabs", () => {
     render(<App />);
-    expect(screen.getByText("Converter")).toBeInTheDocument();
-    expect(screen.getByText("File Renamer")).toBeInTheDocument();
-    expect(screen.getByText("PDF to Image")).toBeInTheDocument();
-    expect(screen.getByText("Video Converter")).toBeInTheDocument();
-    expect(screen.getByText("Video Compressor")).toBeInTheDocument();
-    expect(screen.getByText("Text Formatter")).toBeInTheDocument();
-    expect(screen.getByText("Image Crop")).toBeInTheDocument();
-    expect(screen.getByText("Image Mapping")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Home" })).toBeVisible();
+    expect(screen.getByText("· Home")).toBeVisible();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Minimize" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Maximize" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
   });
 
-  it("switches to the Video Compressor tab", () => {
+  it("shows the active page or tool in the title bar", async () => {
     render(<App />);
-    fireEvent.click(screen.getByText("Video Compressor"));
-    expect(screen.getByText("· Video Compressor")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    expect(screen.getByText("· Text")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Text Formatter" }));
+    expect(screen.getByText("· Text Formatter")).toBeVisible();
+    await screen.findByPlaceholderText("Type or paste text here…");
   });
 
-  it("shows active tab name in titlebar", () => {
+  it("switches the dashboard theme from the menu", () => {
     render(<App />);
-    expect(screen.getByText("· Converter")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("☰"));
+    fireEvent.click(screen.getByText(/Theme/));
+    fireEvent.click(screen.getByText("Bone"));
+    expect(document.documentElement).toHaveAttribute("data-theme", "bone");
+    expect(localStorage.getItem("wwk-theme")).toBe("bone");
   });
-
-  it("switches tabs when clicked", () => {
-    render(<App />);
-    fireEvent.click(screen.getByText("Text Formatter"));
-    expect(screen.getByText("· Text Formatter")).toBeInTheDocument();
-  });
-
   it("opens the hamburger menu when clicked", () => {
     render(<App />);
     fireEvent.click(screen.getByText("☰"));

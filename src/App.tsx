@@ -1,14 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import "./styles/theme.css";
 import "./styles/layout.css";
-import { ImageConverter } from "./components/ImageConverter";
-import { FileRenamer } from "./components/FileRenamer";
-import { PdfToImage } from "./components/PdfToImage";
-import { VideoConverter } from "./components/VideoConverter";
-import { VideoCompressor } from "./components/VideoCompressor";
-import { TextFormatter } from "./components/TextFormatter";
-import { SvgGenerator } from "./components/SvgGenerator";
-import { ImageCropper } from "./components/ImageCropper";
+import { Workspace } from "./workspace/Workspace";
 import { THEMES, applyTheme } from "./themes";
 import { useSettings } from "./useSettings";
 import { invoke } from "./invoke";
@@ -16,17 +9,6 @@ import { invoke } from "./invoke";
 import pkg from "../package.json";
 
 const VERSION = pkg.version;
-
-const TABS = [
-  { id: "converter", label: "Converter", icon: "🖼" },
-  { id: "renamer", label: "File Renamer", icon: "✏" },
-  { id: "pdf", label: "PDF to Image", icon: "📄" },
-  { id: "video", label: "Video Converter", icon: "▶" },
-  { id: "vcompress", label: "Video Compressor", icon: "🗜" },
-  { id: "text", label: "Text Formatter", icon: "Aa" },
-  { id: "crop", label: "Image Crop", icon: "✂" },
-  { id: "svg", label: "Image Mapping", icon: "◎" },
-] as const;
 
 /** The CipherLoom weave mark — three warp threads crossed by the weft. */
 function CipherLoomMark({ size = 16 }: { size?: number }) {
@@ -42,8 +24,6 @@ function CipherLoomMark({ size = 16 }: { size?: number }) {
     </svg>
   );
 }
-
-type TabId = (typeof TABS)[number]["id"];
 
 const LICENSES = [
   { name: "FFmpeg", text: "This software uses libraries from the FFmpeg project under the LGPLv2.1.", url: "http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html" },
@@ -73,7 +53,7 @@ async function openUrl(url: string) {
 
 function App() {
   const { settings, updateSettings } = useSettings();
-  const [tab, setTab] = useState<TabId>("converter");
+  const [activeLabel, setActiveLabel] = useState("Home");
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeSub, setThemeSub] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -118,7 +98,7 @@ function App() {
         setMenuOpen(false); setThemeSub(false);
       }
     };
-    setTimeout(() => document.addEventListener("mousedown", h), 0);
+    document.addEventListener("mousedown", h);
     return () => document.removeEventListener("mousedown", h);
   }, [menuOpen]);
 
@@ -171,11 +151,10 @@ function App() {
   };
 
   const hasUpdate = updateInfo?.available === true;
-  const activeLabel = TABS.find(t => t.id === tab)?.label ?? "";
 
   const startDrag = async (e: React.MouseEvent) => {
     // Only drag from the titlebar background, not from buttons
-    if ((e.target as HTMLElement).closest("button")) return;
+    if ((e.target as HTMLElement).closest("button, .wwk-menu")) return;
     try {
       if (window.__TAURI_INTERNALS__) {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -189,35 +168,13 @@ function App() {
       {/* Titlebar */}
       <div className="wwk-titlebar" onMouseDown={startDrag}>
         <div className="wwk-brand">
-          <span className="glyph" style={{ display: "inline-flex", alignItems: "center" }}><CipherLoomMark size={14} /></span>
+          <span className="glyph" style={{ display: "inline-flex", alignItems: "center" }}><CipherLoomMark size={22} /></span>
           <strong>CipherLoom</strong>
-          <span style={{ marginLeft: 4, color: "var(--text-dim)" }}>· {activeLabel}</span>
+          <span style={{ marginLeft: 4, color: "var(--text-muted)" }}>· {activeLabel}</span>
         </div>
         <div style={{ flex: 1 }} />
-        <div className="wwk-window-controls">
-          <button className="wwk-winbtn" onClick={windowMinimize} aria-label="Minimize">
-            <svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor"/></svg>
-          </button>
-          <button className="wwk-winbtn" onClick={windowToggleMaximize} aria-label="Maximize">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="0.6" y="0.6" width="8.8" height="8.8" rx="1"/></svg>
-          </button>
-          <button className="wwk-winbtn close" onClick={windowClose} aria-label="Close">
-            <svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><line x1="1" y1="1" x2="9" y2="9"/><line x1="9" y1="1" x2="1" y2="9"/></svg>
-          </button>
-        </div>
-      </div>
-
-      {/* Tabs + Menu */}
-      <div className="wwk-tabrow">
-        <div className="wwk-tabs">
-          {TABS.map(t => (
-            <button key={t.id} className={`wwk-tab ${t.id === tab ? "active" : ""}`} onClick={() => setTab(t.id)}>
-              <span className="tab-icon">{t.icon}</span> <span>{t.label}</span>
-            </button>
-          ))}
-        </div>
         <div ref={menuRef} style={{ position: "relative", display: "flex", alignItems: "center", flexShrink: 0 }}>
-          <button className={`wwk-iconbtn ${menuOpen ? "active" : ""}`}
+          <button aria-label="Menu" aria-expanded={menuOpen} className={`wwk-iconbtn ${menuOpen ? "active" : ""}`}
             onClick={e => { e.stopPropagation(); setMenuOpen(!menuOpen); setThemeSub(false); }}
             style={{ position: "relative" }}>
             ☰
@@ -231,37 +188,37 @@ function App() {
           </button>
           {menuOpen && (
             <div className="wwk-menu">
-              <div className="wwk-menu-item" onClick={() => setThemeSub(!themeSub)}>
+              <button className="wwk-menu-item" onClick={() => setThemeSub(!themeSub)}>
                 <span className="item-left">⚙ Theme</span>
                 <span className="item-right">
                   <span>{THEMES.find(t => t.id === settings.theme)?.name}</span>
                   <span style={{ fontSize: 9, transition: "transform 0.15s", transform: themeSub ? "rotate(90deg)" : "none" }}>›</span>
                 </span>
-              </div>
+              </button>
               {themeSub && (
                 <div className="wwk-submenu">
                   {THEMES.map(th => (
-                    <div key={th.id} className={`wwk-theme-row ${settings.theme === th.id ? "active" : ""}`}
+                    <button key={th.id} className={`wwk-theme-row ${settings.theme === th.id ? "active" : ""}`}
                       onClick={() => handleThemeChange(th.id)}>
                       <span className="wwk-theme-swatch" style={{
                         background: `linear-gradient(135deg, ${th.swatch[0]} 0 50%, ${th.swatch[1]} 50% 80%, ${th.swatch[2]} 80%)`
                       }} />
                       <span style={{ flex: 1 }}>{th.name}</span>
                       {settings.theme === th.id && <span style={{ color: "var(--primary)" }}>✓</span>}
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
               <div className="wwk-menu-sep" />
-              <div className="wwk-menu-item" onClick={() => { checkUpdates(); setMenuOpen(false); setAboutOpen(true); }}>
+              <button className="wwk-menu-item" onClick={() => { checkUpdates(); setMenuOpen(false); setAboutOpen(true); }}>
                 <span className="item-left">
                   {hasUpdate ? "🔔" : "ℹ"} {hasUpdate ? "Update Available" : "About"}
                 </span>
                 {hasUpdate && <span style={{ color: "var(--primary)", fontSize: 11 }}>{updateInfo?.latestVersion}</span>}
-              </div>
-              <div className="wwk-menu-item" onClick={() => { setLicOpen(true); setLicIdx(0); setMenuOpen(false); }}>
+              </button>
+              <button className="wwk-menu-item" onClick={() => { setLicOpen(true); setLicIdx(0); setMenuOpen(false); }}>
                 <span className="item-left">📋 Licenses</span>
-              </div>
+              </button>
               <div className="wwk-menu-sep" />
               <div className="wwk-menu-item" style={{ color: "var(--text-dim)", fontSize: 11, cursor: "default" }}>
                 <span>CipherLoom</span><span className="mono tnum">v{VERSION}</span>
@@ -269,21 +226,20 @@ function App() {
             </div>
           )}
         </div>
+        <div className="wwk-window-controls">
+          <button className="wwk-winbtn" onClick={windowMinimize} aria-label="Minimize">
+            <svg width="10" height="1" viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor"/></svg>
+          </button>
+          <button className="wwk-winbtn" onClick={windowToggleMaximize} aria-label="Maximize">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="0.6" y="0.6" width="8.8" height="8.8" rx="1"/></svg>
+          </button>
+          <button className="wwk-winbtn close" onClick={windowClose} aria-label="Close">
+            <svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><line x1="1" y1="1" x2="9" y2="9"/><line x1="9" y1="1" x2="1" y2="9"/></svg>
+          </button>
+        </div>
       </div>
 
-      {/* Content */}
-      <div className="wwk-content">
-        {/* All tools stay mounted so switching tabs never loses their state
-            (selections, logs, in-flight jobs); "contents" keeps layout intact */}
-        <div style={{ display: tab === "converter" ? "contents" : "none" }}><ImageConverter /></div>
-        <div style={{ display: tab === "renamer" ? "contents" : "none" }}><FileRenamer /></div>
-        <div style={{ display: tab === "pdf" ? "contents" : "none" }}><PdfToImage /></div>
-        <div style={{ display: tab === "video" ? "contents" : "none" }}><VideoConverter /></div>
-        <div style={{ display: tab === "vcompress" ? "contents" : "none" }}><VideoCompressor /></div>
-        <div style={{ display: tab === "text" ? "contents" : "none" }}><TextFormatter /></div>
-        <div style={{ display: tab === "crop" ? "contents" : "none" }}><ImageCropper /></div>
-        <div style={{ display: tab === "svg" ? "contents" : "none" }}><SvgGenerator /></div>
-      </div>
+      <Workspace onTitle={setActiveLabel} />
 
       {/* About / Update Dialog */}
       {aboutOpen && (
