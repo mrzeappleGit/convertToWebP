@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from "vitest";
+import { compatible, searchTools, tools, type ToolId } from "../workspace/catalog";
+
+describe("tool catalog", () => {
+  it("groups the eight existing tools by task", () => {
+    expect(tools.map(({ id, name, category }) => [id, name, category])).toEqual([
+      ["converter", "Image Converter", "Images"],
+      ["crop", "Image Crop", "Images"],
+      ["video", "Video Converter", "Video"],
+      ["vcompress", "Video Compressor", "Video"],
+      ["svg", "Image Mapping", "Design"],
+      ["renamer", "File Renamer", "Files & PDFs"],
+      ["pdf", "PDF to Image", "Files & PDFs"],
+      ["text", "Text Formatter", "Text"],
+    ]);
+  });
+});
+
+describe("compatible", () => {
+  it.each([
+    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["converter", "crop", "renamer", "svg"] },
+    { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
+    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["renamer", "vcompress", "video"] },
+    { extensions: ["PDF"], ids: ["pdf", "renamer"] },
+    { extensions: ["txt", "svg", "zip"], ids: ["renamer"] },
+  ])("routes $extensions by final extension", ({ extensions, ids }) => {
+    for (const ext of extensions) {
+      const path = `C:\\Files\\asset.v1.${ext}`;
+      expect(compatible({ path, kind: "file", hasImages: false }).map(t => t.id).sort()).toEqual(ids);
+    }
+  });
+
+  it("handles files with no extension", () => {
+    expect(compatible({ path: "/data.png/jpg", kind: "file", hasImages: false }).map(t => t.id)).toEqual(["renamer"]);
+  });
+
+  it.each([
+    { hasImages: true, ids: ["converter", "renamer"] },
+    { hasImages: false, ids: ["renamer"] },
+  ])("uses only top-level image eligibility for folders ($hasImages)", ({ hasImages, ids }) => {
+    expect(compatible({ path: "folder.mp4", kind: "folder", hasImages }).map(t => t.id).sort()).toEqual(ids);
+  });
+
+  it("excludes the sender", () => {
+    expect(compatible({ path: "A.PNG", kind: "file", hasImages: false }, "crop").map(t => t.id).sort())
+      .toEqual(["converter", "renamer", "svg"]);
+  });
+});
+
+describe("searchTools", () => {
+  it("requires every word", () => {
+    expect(searchTools("RESIZE webp", []).map(t => t.id)).toEqual(["converter"]);
+  });
+
+  it("matches task synonyms", () => {
+    expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
+  });
+
+  it("combines words across category, purpose and formats", () => {
+    expect(searchTools("  DESIGN\tdraw   jpg ", []).map(t => t.id)).toEqual(["svg"]);
+  });
+
+  it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
+    expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
+      .toEqual(["text", "crop", "renamer", "converter", "svg", "pdf", "vcompress", "video"]);
+  });
+
+  it("ranks exact names, prefixes and other matches alphabetically within each group", () => {
+    const names = ["Z Crop", "Crop Plus", "A Crop", "Crop", "Crop Image"];
+    const entries = names.map((name, index) => ({ ...tools[index], name }));
+    expect(searchTools("crOp", [entries[0].id], entries).map(t => t.name))
+      .toEqual(["Crop", "Crop Image", "Crop Plus", "A Crop", "Z Crop"]);
+  });
+
+  it("searches all 50 tools without loading any components", () => {
+    const load = vi.fn();
+    const entries = Array.from({ length: 50 }, (_, i) => ({
+      ...tools[0], id: `tool-${i}` as ToolId, name: `Tool ${i + 1}`, load,
+    }));
+    expect(searchTools("", [], entries)).toHaveLength(50);
+    expect(searchTools("Tool 50", [], entries)).toEqual([entries[49]]);
+    expect(load).not.toHaveBeenCalled();
+  });
+});

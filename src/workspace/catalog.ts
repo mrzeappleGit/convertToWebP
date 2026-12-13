@@ -1,0 +1,111 @@
+import type { ComponentType } from "react";
+
+export type ToolId = "converter" | "crop" | "video" | "vcompress" | "svg" | "renamer" | "pdf" | "text";
+export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text";
+
+export interface Tool {
+  id: ToolId;
+  name: string;
+  category: Category;
+  icon: string;
+  purpose: string;
+  keywords: string[];
+  accepts: string[];
+  load: () => Promise<{ default: ComponentType }>;
+}
+
+export interface Input {
+  path: string;
+  kind: "file" | "folder";
+  hasImages: boolean;
+}
+
+const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
+const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
+const imageFolder = "image folder";
+
+export const tools: Tool[] = [
+  {
+    id: "converter", name: "Image Converter", category: "Images", icon: "🖼",
+    purpose: "Convert, resize and compress images in batches.",
+    keywords: ["batch", "shrink", "rename", "quality", "jpegli"],
+    accepts: [...images, "ico", "avif", imageFolder],
+    load: () => import("../components/ImageConverter").then(m => ({ default: m.ImageConverter })),
+  },
+  {
+    id: "crop", name: "Image Crop", category: "Images", icon: "✂",
+    purpose: "Crop a photo to a custom area or aspect ratio.",
+    keywords: ["trim", "cut", "frame"],
+    accepts: images,
+    load: () => import("../components/ImageCropper").then(m => ({ default: m.ImageCropper })),
+  },
+  {
+    id: "video", name: "Video Converter", category: "Video", icon: "▶",
+    purpose: "Convert videos to MP4 or WebM and choose a codec.",
+    keywords: ["transcode", "encode", "resolution", "h.264", "h.265", "hevc", "vp9", "aac", "opus"],
+    accepts: videos,
+    load: () => import("../components/VideoConverter").then(m => ({ default: m.VideoConverter })),
+  },
+  {
+    id: "vcompress", name: "Video Compressor", category: "Video", icon: "🗜",
+    purpose: "Compress a video to reduce its file size.",
+    keywords: ["shrink", "smaller", "quality"],
+    accepts: videos,
+    load: () => import("../components/VideoCompressor").then(m => ({ default: m.VideoCompressor })),
+  },
+  {
+    id: "svg", name: "Image Mapping", category: "Design", icon: "◎",
+    purpose: "Draw shapes over an image and export SVG paths.",
+    keywords: ["trace", "vector", "polygon"],
+    accepts: images,
+    load: () => import("../components/SvgGenerator").then(m => ({ default: m.SvgGenerator })),
+  },
+  {
+    id: "renamer", name: "File Renamer", category: "Files & PDFs", icon: "✏",
+    purpose: "Preview and rename one file or a whole folder.",
+    keywords: ["batch", "bulk", "slug", "case"],
+    accepts: ["*"],
+    load: () => import("../components/FileRenamer").then(m => ({ default: m.FileRenamer })),
+  },
+  {
+    id: "pdf", name: "PDF to Image", category: "Files & PDFs", icon: "📄",
+    purpose: "Save a PDF page as a PNG, JPEG or WebP image.",
+    keywords: ["convert", "export", "document", "jpg"],
+    accepts: ["pdf"],
+    load: () => import("../components/PdfToImage").then(m => ({ default: m.PdfToImage })),
+  },
+  {
+    id: "text", name: "Text Formatter", category: "Text", icon: "Aa",
+    purpose: "Change text case or create a URL slug.",
+    keywords: ["lowercase", "uppercase", "title", "camelCase", "kebab-case", "snake_case"],
+    accepts: [],
+    load: () => import("../components/TextFormatter").then(m => ({ default: m.TextFormatter })),
+  },
+];
+
+export function compatible(input: Input, exclude?: ToolId): Tool[] {
+  const format = input.kind === "folder"
+    ? (input.hasImages ? imageFolder : "")
+    : input.path.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase() ?? "";
+  return tools.filter(t => t.id !== exclude && (t.accepts.includes("*") || t.accepts.includes(format)));
+}
+
+export function searchTools(query: string, favorites: ToolId[], entries = tools): Tool[] {
+  const term = query.trim().toLowerCase().replace(/\s+/g, " ");
+  const words = term.split(" ");
+
+  function rank(tool: Tool) {
+    if (!term) {
+      const index = favorites.indexOf(tool.id);
+      return index < 0 ? favorites.length : index;
+    }
+    const name = tool.name.toLowerCase();
+    return name === term ? 0 : name.startsWith(term) ? 1 : 2;
+  }
+
+  return entries.filter(tool => {
+    if (!term) return true;
+    const metadata = [tool.name, tool.category, tool.purpose, ...tool.keywords, ...tool.accepts].join(" ").toLowerCase();
+    return words.every(word => metadata.includes(word));
+  }).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
