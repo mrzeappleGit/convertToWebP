@@ -115,6 +115,37 @@ struct FileInfo {
     size: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputInfo {
+    path: String,
+    kind: &'static str,
+    has_images: bool,
+}
+
+#[tauri::command]
+fn inspect_input(path: String) -> Result<InputInfo, String> {
+    let metadata = fs::metadata(&path)
+        .map_err(|e| format!("Can't access {path}. Check the path and permissions. {e}"))?;
+    if metadata.is_file() {
+        fs::File::open(&path).map_err(|e| format!("Can't read {path}. Check file permissions. {e}"))?;
+        return Ok(InputInfo { path, kind: "file", has_images: false });
+    }
+    if !metadata.is_dir() {
+        return Err(format!("Unsupported input {path}. Choose a regular file or folder."));
+    }
+
+    let read_error = |e| format!("Can't read folder {path}. Check folder permissions. {e}");
+    let mut has_images = false;
+    for entry in fs::read_dir(&path).map_err(read_error)? {
+        if is_image_file(&entry.map_err(read_error)?.path()) {
+            has_images = true;
+            break;
+        }
+    }
+    Ok(InputInfo { path, kind: "folder", has_images })
+}
+
 // ── Image conversion ─────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -141,29 +172,39 @@ struct ConvertResult {
     total_files: u32,
     input_size_bytes: u64,
     output_size_bytes: u64,
+    output_paths: Vec<String>,
 }
 
 #[tauri::command]
 async fn convert_images(app: tauri::AppHandle, args: ConvertImageArgs) -> Result<ConvertResult, String> {
+    convert_batch(args, |current, total, file| {
+        app.emit("convert-progress", serde_json::json!({
+            "current": current,
+            "total": total,
+            "file": file,
+        })).ok();
+    })
+}
+
+fn convert_batch(
+    args: ConvertImageArgs,
+    progress: impl Fn(usize, usize, &str),
+) -> Result<ConvertResult, String> {
     let source = Path::new(&args.source_path);
     let dest = PathBuf::from(&args.dest_path);
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
 
     let files = gather_image_files(source)?;
     let total = files.len();
-    let mut completed = 0u32;
+    let mut output_paths = Vec::with_capacity(total);
     let mut total_input_size = 0u64;
     let mut total_output_size = 0u64;
 
     let q = if args.compress { args.quality } else { 100 };
 
     for (i, file_path) in files.iter().enumerate() {
-        let fname = file_path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        app.emit("convert-progress", serde_json::json!({
-            "current": i + 1,
-            "total": total,
-            "file": fname,
-        })).ok();
+        let fname = file_path.file_name().unwrap_or_default().to_string_lossy();
+        progress(i + 1, total, &fname);
         let input_size = fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
         total_input_size += input_size;
 
@@ -191,14 +232,15 @@ async fn convert_images(app: tauri::AppHandle, args: ConvertImageArgs) -> Result
 
         let output_size = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
         total_output_size += output_size;
-        completed += 1;
+        output_paths.push(out_path.to_string_lossy().into_owned());
     }
 
     Ok(ConvertResult {
-        files_processed: completed,
+        files_processed: output_paths.len() as u32,
         total_files: total as u32,
         input_size_bytes: total_input_size,
         output_size_bytes: total_output_size,
+        output_paths,
     })
 }
 
@@ -215,8 +257,14 @@ fn list_source_files(source_path: String) -> Result<Vec<FileInfo>, String> {
     }).collect())
 }
 
-fn gather_image_files(path: &Path) -> Result<Vec<PathBuf>, String> {
+fn is_image_file(path: &Path) -> bool {
     let exts = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp", "ico", "avif"];
+    path.extension().and_then(|e| e.to_str())
+        .is_some_and(|ext| exts.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+        && path.is_file()
+}
+
+fn gather_image_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     if path.is_file() {
         files.push(path.to_path_buf());
@@ -224,12 +272,8 @@ fn gather_image_files(path: &Path) -> Result<Vec<PathBuf>, String> {
         for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let p = entry.path();
-            if p.is_file() {
-                if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-                    if exts.contains(&ext.to_lowercase().as_str()) {
-                        files.push(p);
-                    }
-                }
+            if is_image_file(&p) {
+                files.push(p);
             }
         }
     }
@@ -1227,6 +1271,7 @@ pub fn run() {
             save_base64_image,
             write_string_to_file,
             list_files_in_dir,
+            inspect_input,
             convert_images,
             list_source_files,
             preview_rename,
@@ -1246,6 +1291,80 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_folder(name: &str) -> PathBuf {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("cipherloom-{name}-{}-{now}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn inspect_input_reports_top_level_images() {
+        let dir = test_folder("inspect");
+        let folder = dir.to_string_lossy().into_owned();
+        fs::create_dir(dir.join("nested.jpg")).unwrap();
+        fs::write(dir.join("nested.jpg/B.png"), b"").unwrap();
+        fs::write(dir.join("notes.txt"), b"").unwrap();
+        assert!(!inspect_input(folder.clone()).unwrap().has_images);
+
+        let file = dir.join("A.PNG");
+        fs::write(&file, b"").unwrap();
+        let info = inspect_input(folder.clone()).unwrap();
+        assert!(info.has_images);
+        assert_eq!(serde_json::to_value(info).unwrap(), serde_json::json!({
+            "path": folder, "kind": "folder", "hasImages": true
+        }));
+        let info = inspect_input(file.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(serde_json::to_value(info).unwrap(), serde_json::json!({
+            "path": file, "kind": "file", "hasImages": false
+        }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspect_input_rejects_missing_path() {
+        let dir = test_folder("missing");
+        let missing = dir.join("missing.png").to_string_lossy().into_owned();
+        let error = inspect_input(missing).err().unwrap();
+        assert!(error.contains("missing.png"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn conversion_returns_written_files() {
+        let dir = test_folder("convert");
+        let source = dir.join("My Photo.PNG");
+        noise_image(16, 16).save(&source).unwrap();
+        let dest = dir.join("out");
+        let args = ConvertImageArgs {
+            source_path: dir.to_string_lossy().into_owned(),
+            dest_path: dest.to_string_lossy().into_owned(),
+            format: "jpeg".to_string(),
+            quality: 85,
+            convert: true,
+            compress: true,
+            rename: true,
+            resize: false,
+            resize_percent: 100,
+            target_size_bytes: None,
+        };
+        let progress = std::cell::RefCell::new(Vec::new());
+        let result = convert_batch(args, |current, total, file| {
+            progress.borrow_mut().push((current, total, file.to_owned()));
+        }).unwrap();
+        assert_eq!(progress.into_inner(), vec![(1, 1, "My Photo.PNG".to_string())]);
+        let json = serde_json::to_value(result).unwrap();
+        let expected_path = dest.join("my-photo.jpg").to_string_lossy().into_owned();
+        assert_eq!(json["filesProcessed"], 1);
+        assert_eq!(json["totalFiles"], 1);
+        assert_eq!(json["outputPaths"][0], expected_path);
+        assert!(Path::new(&expected_path).is_file());
+        assert_eq!(json["inputSizeBytes"], fs::metadata(source).unwrap().len());
+        assert_eq!(json["outputSizeBytes"], fs::metadata(expected_path).unwrap().len());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     /// Deterministic pseudo-noise so lossy encoders can't compress it to nothing.
     fn noise_image(w: u32, h: u32) -> image::DynamicImage {

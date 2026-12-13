@@ -1,6 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { ImageConverter } from "../components/ImageConverter";
+import { invoke } from "../invoke";
+
+vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 
 describe("ImageConverter", () => {
   it("renders all sections", () => {
@@ -86,6 +89,24 @@ describe("ImageConverter", () => {
     render(<ImageConverter />);
     const btn = screen.getByText(/Run/).closest("button");
     expect(btn).toBeDisabled();
+  });
+
+  it("shows the savings and file count returned by the native converter", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([{ path: "/photo.png", name: "photo.png", size: 4096 }])
+      .mockResolvedValueOnce({
+        filesProcessed: 1, totalFiles: 1, inputSizeBytes: 4096, outputSizeBytes: 1024,
+        outputPaths: ["/out/photo.webp"],
+      });
+    render(<ImageConverter />);
+    fireEvent.change(screen.getByPlaceholderText(/Drop a folder/), { target: { value: "/photo.png" } });
+    fireEvent.change(screen.getByPlaceholderText("Output folder"), { target: { value: "/out" } });
+    await screen.findByText("photo.png");
+    fireEvent.click(screen.getByRole("button", { name: /Run/ }));
+
+    await screen.findByText("100%");
+    expect(screen.getByText(/saved 75%/)).toBeVisible();
+    expect(screen.getByText(/saved 75%/)).toHaveTextContent("1 file · saved 75% (4 KB input)");
   });
 
   it("shows progress bar", () => {

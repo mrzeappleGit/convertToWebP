@@ -28,6 +28,14 @@ interface QueueFile {
   status: "pending" | "processing" | "done";
 }
 
+interface ConvertResult {
+  filesProcessed: number;
+  totalFiles: number;
+  inputSizeBytes: number;
+  outputSizeBytes: number;
+  outputPaths: string[];
+}
+
 export function ImageConverter() {
   const [sourcePath, setSourcePath] = usePersistentState("cipherloom.converter.sourcePath", "");
   const [destPath, setDestPath] = usePersistentState("cipherloom.converter.destPath", "");
@@ -84,14 +92,14 @@ export function ImageConverter() {
           })));
         });
       }
-      const r = await invoke<{ files_processed: number; total_files: number; input_size_bytes: number; output_size_bytes: number }>(
+      const r = await invoke<ConvertResult>(
         "convert_images", { args: { sourcePath, destPath, format: format.toLowerCase(), quality, convert, compress, rename, resize, resizePercent, targetSizeBytes } }
       );
       setProgress(100);
       setQueueFiles(prev => prev.map(f => ({ ...f, status: "done" as const })));
-      const saved = r.input_size_bytes > 0 ? ((1 - r.output_size_bytes / r.input_size_bytes) * 100).toFixed(0) : "0";
-      const inMb = (r.input_size_bytes / 1048576).toFixed(1);
-      setStats(`${r.files_processed} files · saved ${saved}% (${inMb} MB input)`);
+      const saved = r.inputSizeBytes > 0 ? ((1 - r.outputSizeBytes / r.inputSizeBytes) * 100).toFixed(0) : "0";
+      const files = r.filesProcessed === 1 ? "1 file" : `${r.filesProcessed} files`;
+      setStats(`${files} · saved ${saved}% (${formatSize(r.inputSizeBytes)} input)`);
     } catch (e: any) { setStats(`Error: ${e}`); }
     finally { unlisten?.(); setRunning(false); }
   };
