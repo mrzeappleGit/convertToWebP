@@ -41,6 +41,22 @@ describe("CodeFormatter · Code Formatter", () => {
     await expect(formatCode("é".repeat(524289), "js", "2", false)).rejects.toThrow("1 MiB");
   });
 
+  it.each([true, false])("keeps inline display text boundaries (minify %s)", async minify => {
+    for (const gap of [" ", ""]) {
+      const inline = '<div><p style="display:inline">A</p>' + gap + '<p style="display:inline">B</p></div>';
+      expect(await formatCode(inline, "html", "2", minify)).toBe(inline);
+      const styled = '<style>p { display: inline }</style><div><p>A</p>' + gap + '<p>B</p></div>';
+      expect(await formatCode(styled, "html", "2", minify)).toBe(styled);
+    }
+  });
+
+  it.each([true, false])("preserves escaped CSS selector whitespace (minify %s)", async minify => {
+    for (const selector of [".x\\ ", ".x\\\t", ".x\\20 "]) {
+      const css = await formatCode(selector + "{color:red}", "css", "2", minify);
+      expect(css.slice(0, css.indexOf("{"))).toBe(selector + (minify ? "" : " "));
+    }
+  });
+
   it("compacts HTML attributes without changing values, text or embedded scripts", async () => {
     const source = '<div    title = "a  b"    id = example   > Hi  there <script>throw 123</script></div>';
     expect(await formatCode(source, "html", "2", true)).toBe(

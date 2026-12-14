@@ -76,9 +76,15 @@ function markup(text: string, lang: "html" | "css", unit: string, minify: boolea
     const name = element.firstChild?.getChild("TagName");
     return name ? raw(name).toLowerCase() : "";
   }
+  let hasStylesheet = false;
+  function plainBlock(element: SyntaxNode) {
+    return element.name === "Element" && blocks.test(tag(element)) &&
+      !element.firstChild!.getChildren("Attribute").some(attr => /^(?:style|class|id)$/i.test(raw(attr.firstChild!)));
+  }
   tree.iterate({
     enter(node) {
       if (node.type.isError || node.name === "MismatchedCloseTag") throw Error("Check syntax at offset " + node.from);
+      if (node.name === "TagName" && /^(?:style|link)$/i.test(raw(node.node))) hasStylesheet = true;
       if (node.name === "Element" && node.node.firstChild?.name === "OpenTag" &&
         node.node.lastChild?.name !== "CloseTag" && !optionalEnd.test(tag(node.node))) {
         throw Error("Missing closing tag for " + tag(node.node));
@@ -108,10 +114,10 @@ function markup(text: string, lang: "html" | "css", unit: string, minify: boolea
         return opening + text.slice(node.firstChild.to, node.to);
       }
       if (/\bwhite-space\s*:/i.test(raw(node.firstChild))) return raw(node);
-      // Restrict layout edits to containers of block elements. Keep text,
-      // inline content, embedded languages and preformatted regions verbatim.
+      // CSS can turn a block into inline content. Only change text boundaries
+      // between unstyled blocks when no stylesheet can override their display.
       const body = children.slice(1, -1).filter(child => child.name !== "Text" || /[^\t\n\r ]/.test(raw(child)));
-      const layout = body.length && body.every(child => child.name === "Element" && blocks.test(tag(child)));
+      const layout = !hasStylesheet && plainBlock(node) && body.length && body.every(plainBlock);
       if (!layout) return children.map(child => print(child, depth + 1)).join("");
       return opening + body.map(child => line(depth + 1) + print(child, depth + 1)).join("")
         + line(depth) + raw(node.lastChild!);
@@ -138,7 +144,9 @@ function markup(text: string, lang: "html" | "css", unit: string, minify: boolea
     }
     const block = node.getChild("Block");
     if (!block) return raw(node);
-    return text.slice(node.from, block.from).replace(/[ \t\r\n\f]+$/, "") + space + print(block, depth);
+    // The selector's last token may end in escaped whitespace. Discard only
+    // the gap between that token and the opening brace.
+    return text.slice(node.from, block.prevSibling?.to ?? block.from) + space + print(block, depth);
   }
   return print(tree.topNode, 0);
 }
