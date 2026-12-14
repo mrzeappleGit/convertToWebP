@@ -17,7 +17,7 @@ export type JobSpec = {
   sources?: SourceStamp[];
   /** Pass the job ID through runCreative or document IPC. Never capture an editor in this callback. */
   execute(context: JobContext, settings: Options): Promise<unknown>;
-  /** Masks and transcripts require the originating editor's replace guard. */
+  /** Retry through the originating editor without retaining its mask or delivering a stale result. */
   editorOnly?: boolean;
   output?(value: unknown): string | undefined;
 };
@@ -30,11 +30,12 @@ type Observer = {
 type State = "Pending" | "Running" | "Canceling" | "Canceled" | "Failed" | "Completed";
 type Entry = Pick<JobSpec, "path" | "target" | "branch" | "tool" | "editorOnly"> & {
   id: string; paths: string[]; progress: number; state: State; output?: string; error?: string;
-  spec?: JobSpec; retried?: boolean;
+  spec?: JobSpec; retried?: boolean; stop?: AbortController;
 };
-type Run = { id: string; lineage: string; label: string; jobs: Entry[] };
+type Lineage = { capture?: Promise<void> };
+type Run = { id: string; lineage: Lineage; label: string; jobs: Entry[] };
 type Work = {
-  run: Run; controller: AbortController; capture: Promise<void>;
+  run: Run; controller: AbortController;
   observer: Observer; results: Outcome[]; done: Promise<Outcome[]>; resolve: (results: Outcome[]) => void;
 };
 
@@ -66,37 +67,46 @@ export async function captureSources(paths: string[]) {
   return results;
 }
 
-async function capture(entries: Entry[]) {
+async function capture(run: Run) {
+  const entries = run.jobs;
+  // Keep just the pinned stamps across the IPC wait. Even a canceled retry may
+  // discover a changed source shared with the original paused run.
+  const pinned = entries.map(entry => entry.spec?.sources);
   const paths = [...new Set(entries.flatMap(e => e.paths))];
   const results = await captureSources(paths).catch(error => paths.map(() => ({ Err: String(error) })));
   const byPath = new Map(paths.map((path, i) => [path, results[i]]));
-  for (const entry of entries) {
-    if (!entry.spec) continue;
-    const expected = entry.spec.sources;
+  const failures = new Map<string, string>();
+  for (const [i, entry] of entries.entries()) {
+    const expected = pinned[i];
     const sources: SourceStamp[] = [];
     for (const path of entry.paths) {
       const result = byPath.get(path)!;
-      if ("Err" in result) { entry.error = result.Err; break; }
+      if ("Err" in result) {
+        failures.set(path, result.Err.endsWith("Start a fresh run.") ? result.Err : result.Err + " Start a fresh run.");
+        continue;
+      }
       // A retry, editor, or watch can pin revisions earlier than this submission.
       // Check them here even when the queue is paused, and again in native queue_begin.
       if (expected) {
         const approved = expected.filter(s => s.path === path);
         if (!approved.length || approved.some(s => s.identity !== result.Ok.identity
           || s.size !== result.Ok.size || s.modified !== result.Ok.modified)) {
-          entry.error = "Source changed: " + path + ". Start a fresh run.";
-          break;
+          failures.set(path, "Source changed: " + path + ". Start a fresh run.");
+          continue;
         }
       }
       sources.push(result.Ok);
     }
-    entry.spec.sources = sources;
+    if (entry.spec) entry.spec.sources = sources;
   }
+  for (const [path, error] of failures) invalidate(run, [path], error);
+  if (failures.size) changed();
 }
 
 /** Reserve a whole submission synchronously, even while another batch is being stamped.
  * The promise and observers belong to this attempt only. Retries never update stale tabs.
  */
-export function submit(jobs: JobSpec[], observer: Observer = {}, signal?: AbortSignal, lineage?: string) {
+export function submit(jobs: JobSpec[], observer: Observer = {}, signal?: AbortSignal, lineage?: Lineage) {
   if (closing) throw Error("CipherLoom is closing. Try again when the dialog closes.");
   signal?.throwIfAborted();
   if (!jobs.length) throw Error("Choose at least one input.");
@@ -111,10 +121,12 @@ export function submit(jobs: JobSpec[], observer: Observer = {}, signal?: AbortS
         dependencies: paths[i].slice(1), sources: structuredClone(job.sources) } };
   });
   const id = crypto.randomUUID();
-  const run = { id, lineage: lineage ?? id, label: jobs[0].label, jobs: entries };
+  const run: Run = { id, lineage: lineage ?? {}, label: jobs[0].label, jobs: entries };
+  // A resumed sibling must not start before a concurrent retry's stamp check completes.
+  run.lineage.capture = Promise.all([run.lineage.capture, capture(run)]).then(() => {});
   let resolve!: Work["resolve"];
   const done = new Promise<Outcome[]>(ok => { resolve = ok; });
-  const item: Work = { run, controller: new AbortController(), observer, results: [], done, resolve, capture: capture(entries) };
+  const item: Work = { run, controller: new AbortController(), observer, results: [], done, resolve };
   const abort = () => { void cancelRun(run.id); };
   signal?.addEventListener("abort", abort, { once: true });
   void done.then(() => signal?.removeEventListener("abort", abort));
@@ -130,15 +142,16 @@ export function enqueueBatch(jobs: JobSpec[]): string { return submit(jobs).id; 
 
 // Changing a source permanently invalidates the remaining work for that source,
 // even if the old file returns while paused. Other branches retain their stamps.
-function invalidate(run: Run, entry: Entry, error: string) {
-  const path = entry.paths.find(path => error.endsWith(": " + path + ". Start a fresh run."));
-  const invalid = path ? [path] : entry.paths;
+function invalidate(run: Run, invalid: string[], error: string) {
   for (const related of runs) {
     if (related.lineage !== run.lineage) continue;
     for (const job of related.jobs) {
       if (!job.spec || !invalid.some(source => job.paths.includes(source))) continue;
       if (job.state === "Failed") job.spec = undefined;
-      if (job.state === "Pending" || job.state === "Failed") job.error = error;
+      if (job.state === "Pending" || job.state === "Failed" || job.state === "Running") {
+        job.error = error;
+        job.stop?.abort();
+      }
     }
   }
 }
@@ -147,7 +160,6 @@ function finish(item: Work, entry: Entry, index: number, result: Outcome, notify
   entry.state = result.canceled ? "Canceled" : result.error ? "Failed" : "Completed";
   entry.error = result.error;
   if (entry.state === "Completed") entry.progress = 1;
-  if (result.error?.endsWith("Start a fresh run.")) invalidate(item.run, entry, result.error);
   // Retain executable settings only for recoverable failures. Drop media and editor callbacks.
   if (!result.error || result.canceled || entry.editorOnly || !entry.spec?.sources?.length
     || /start a fresh run/i.test(result.error)) entry.spec = undefined;
@@ -160,7 +172,7 @@ function finish(item: Work, entry: Entry, index: number, result: Outcome, notify
   if (notify) changed();
 }
 
-async function checkpoint(signal: AbortSignal) {
+async function checkpoint(signal: AbortSignal, lineage: Lineage) {
   signal.throwIfAborted();
   if (snapshot.paused) await new Promise<void>(resolve => {
     function resume() {
@@ -172,11 +184,22 @@ async function checkpoint(signal: AbortSignal) {
     const unsubscribe = subscribeQueue(resume);
     signal.addEventListener("abort", resume);
   });
+  await checkCaptures(lineage);
   signal.throwIfAborted();
 }
 
+async function checkCaptures(lineage: Lineage) {
+  let current;
+  do {
+    current = lineage.capture;
+    await current;
+  } while (current !== lineage.capture);
+}
+
 async function perform(item: Work, entry: Entry, index: number) {
-  const { signal } = item.controller;
+  const stop = new AbortController();
+  entry.stop = stop;
+  const signal = AbortSignal.any([item.controller.signal, stop.signal]);
   const { spec, id: job, path, target } = entry;
   const progress = (value: number) => {
     if (entry.state !== "Running" || signal.aborted) return;
@@ -199,19 +222,29 @@ async function perform(item: Work, entry: Entry, index: number) {
     }
     await invoke("queue_begin", { job, sources });
     begun = true;
+    await checkCaptures(item.run.lineage);
     signal.throwIfAborted();
-    const value = await spec.execute({ job, path, target, signal, progress, checkpoint: () => checkpoint(signal) },
+    const value = await spec.execute({ job, path, target, signal, progress, checkpoint: () => checkpoint(signal, item.run.lineage) },
       structuredClone(spec.settings));
-    // A native publish that won the cancellation race remains successful.
-    if (spec.editorOnly) signal.throwIfAborted();
     entry.output = spec.output?.(value);
     outcome = { value };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    outcome = signal.aborted ? { canceled: true } : { error: message || "Failed" };
+    if (!entry.error && message.endsWith("Start a fresh run.")) {
+      const path = entry.paths.find(path => message.endsWith(": " + path + ". Start a fresh run."));
+      invalidate(item.run, path ? [path] : entry.paths, message);
+    }
+    outcome = item.controller.signal.aborted ? { canceled: true } : { error: entry.error || message || "Failed" };
   } finally {
+    entry.stop = undefined;
     signal.removeEventListener("abort", cancel);
     if (begun) await invoke("queue_end", { job }).catch(console.error);
+  }
+  // Cleanup itself can race cancellation or another attempt's stamp check.
+  // Preserve a published path, but never deliver a canceled editor result.
+  if (!entry.output) {
+    if (entry.error) outcome = { error: entry.error };
+    if (entry.editorOnly && item.controller.signal.aborted) outcome = { canceled: true };
   }
   finish(item, entry, index, outcome);
 }
@@ -222,8 +255,9 @@ async function drain() {
   try {
     while (!snapshot.paused && work.size) {
       const item = work.values().next().value!;
-      await item.capture;
-      if (snapshot.paused || item.controller.signal.aborted) continue;
+      const current = item.run.lineage.capture;
+      await current;
+      if (current !== item.run.lineage.capture || snapshot.paused || item.controller.signal.aborted) continue;
       const index = item.run.jobs.findIndex(job => job.state === "Pending");
       if (index >= 0) await perform(item, item.run.jobs[index], index);
     }
@@ -261,5 +295,6 @@ export async function retryFailed(id: string, branchId?: string): Promise<string
   const next = submit(failed.map(j => j.spec!), {}, undefined, run!.lineage).id;
   for (const job of failed) { job.retried = true; job.spec = undefined; }
   changed();
+  await run!.lineage.capture;
   return next;
 }

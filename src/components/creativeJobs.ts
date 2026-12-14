@@ -66,7 +66,7 @@ export function manualJob(operation: Operation, args: Options, details: Details 
   if (details.brand?.logo) dependencies.push(details.brand.logo.path);
   return {
     label, tool, path, dependencies, target, execute, output, branch: details.branch,
-    editorOnly: operation === "segment_image" || operation === "transcribe",
+    editorOnly: operation === "segment_image" || operation === "transcribe" || operation === "export_cutout",
     settings: { operation, args, brand: details.brand },
   };
 }

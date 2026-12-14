@@ -166,6 +166,7 @@ fn export(path: &Path, mask: &Mask, target: &Path, job: &Job) -> Result<String> 
         Ok(f @ (ImageFormat::Png | ImageFormat::WebP)) => f,
         _ => return Err("Save as PNG or WebP.".into()),
     };
+    job.check_sources()?;
     let mut source = read(path)?;
     if source.pixels.dimensions() != (mask.width, mask.height)
         || mask.hash != STANDARD.encode(source.hash)
@@ -271,6 +272,29 @@ mod tests {
             );
         }
         assert_eq!(original, fs::read(path).unwrap());
+    }
+
+    #[test]
+    fn queue_cutout_checks_stamps_before_decoding_changed_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.png");
+        let mask = photo(&path).mask(GrayImage::new(4, 1));
+        let id = "q-cutout-changed";
+        let task = Job::test(id);
+        tauri::async_runtime::block_on(async {
+            let sources = crate::queue::queue_sources(vec![path.to_string_lossy().into_owned()])
+                .await
+                .unwrap()
+                .into_iter()
+                .collect::<Result<Vec<_>>>()
+                .unwrap();
+            crate::queue::queue_begin(id.into(), sources).await.unwrap();
+        });
+        fs::write(&path, b"damaged PNG").unwrap();
+        let error = export(&path, &mask, &dir.path().join("out.png"), &task).unwrap_err();
+        crate::queue::queue_end(id.into());
+        assert!(error.contains("Start a fresh run."), "{error}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

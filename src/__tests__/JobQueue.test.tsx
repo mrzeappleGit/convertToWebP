@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { manualJob } from "../components/creativeJobs";
 import { invoke } from "../invoke";
 import { SessionProvider } from "../workspace/SessionProvider";
 import { useGuard, useWorkStatus } from "../workspace/session";
@@ -113,6 +114,77 @@ describe("JobQueue · Session queue and safe manual exports", () => {
     await idle();
     expect(attempts).toBe(1);
     await expect(retryFailed(retry)).rejects.toThrow();
+  });
+
+  it.each(["paused", "resuming"])("invalidates earlier siblings at retry capture while %s", async state => {
+    const seen: string[] = [];
+    const id = enqueueBatch([
+      run("art", async () => { throw Error("disk full"); }, "one"),
+      run("art", async () => { pauseQueue(true); throw Error("disk full"); }, "two"),
+      run("art", async () => { seen.push("wrong"); }, "three"),
+      run("next", async () => { seen.push("next"); }, "four"),
+    ]);
+    const original = () => getQueue().runs.find(r => r.id === id)!;
+    await waitFor(() => expect(original().jobs[1].state).toBe("Failed"));
+    const scan = delay();
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      await scan.wait;
+      return [{ Ok: { path: "art", identity: "replacement", size: "10", modified: "100" } }];
+    });
+    const retry = retryFailed(id, original().jobs[0].id);
+    if (state === "resuming") {
+      pauseQueue(false);
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    scan.release();
+    await retry;
+    if (state === "paused") {
+      await waitFor(() => expect(original().jobs[1].error).toMatch(/fresh run/));
+      await expect(retryFailed(id)).rejects.toThrow();
+      pauseQueue(false);
+    }
+    await idle();
+    expect(seen).toEqual(["next"]);
+    expect(original().jobs[2].error).toMatch(/fresh run/);
+  });
+
+  it("drops failed cutout masks and routes retry to the editor", async () => {
+    const cutout = manualJob("export_cutout", { path: "art", mask: { alpha: "private-mask" }, target: "out.png" });
+    const id = enqueueBatch([{ ...cutout, execute: async () => { throw Error("disk full"); } }]);
+    await idle();
+    const job = getQueue().runs.find(r => r.id === id)!.jobs[0];
+    expect(JSON.stringify(job)).not.toContain("private-mask");
+    expect(job).toMatchObject({ state: "Failed", editorOnly: true, tool: "background" });
+    await expect(retryFailed(id)).rejects.toThrow();
+    render(<SessionProvider><Queue /></SessionProvider>);
+    expect(screen.getByText("Retry in tool")).toBeVisible();
+  });
+
+  it("discards an inference result canceled during native cleanup", async () => {
+    const cleanup = delay();
+    const closing = delay();
+    const segmentation = manualJob("segment_image", { path: "art" });
+    const id = enqueueBatch([{ ...segmentation, execute: async () => {
+      vi.mocked(invoke).mockImplementationOnce(async () => { closing.release(); await cleanup.wait; });
+      return { alpha: "private-mask" };
+    } }]);
+    await closing.wait;
+    const stopped = cancelRun(id);
+    cleanup.release();
+    await stopped;
+    expect(getQueue().runs.find(r => r.id === id)!.jobs[0].state).toBe("Canceled");
+  });
+
+  it("preserves a cutout that published before cancellation arrived", async () => {
+    const published = delay();
+    const cutout = manualJob("export_cutout", { path: "art", mask: { alpha: "mask" }, target: "out.png" });
+    const id = enqueueBatch([{ ...cutout, execute: async () => { await published.wait; return "out (2).png"; } }]);
+    const job = () => getQueue().runs.find(r => r.id === id)!.jobs[0];
+    await waitFor(() => expect(job().state).toBe("Running"));
+    const stopped = cancelRun(id);
+    published.release();
+    await stopped;
+    expect(job()).toMatchObject({ state: "Completed", output: "out (2).png" });
   });
 
   it("invalidates other failed and pending branches even if the changed source returns", async () => {
