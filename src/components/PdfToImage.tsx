@@ -156,7 +156,8 @@ export function PdfToImage() {
         <div className="wwk-panel-pinned">
           {output && "error" in output && <div className="mono ws-save-error">Error: {output.error}</div>}
           {output && "path" in output && source.draftPath === undefined && <SendTo source="pdf" paths={[output.path]} />}
-          <button className="wwk-btn primary block lg" {...source.action(handleConvert)} disabled={busy || !field.value}>
+          <button className="wwk-btn primary block lg" disabled={busy || !field.value}
+            onMouseDown={source.keepFocus} onClick={() => source.run(handleConvert)}>
             ⬇ {converting ? "Converting…" : "Convert PDF"}
           </button>
         </div>

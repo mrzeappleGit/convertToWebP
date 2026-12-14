@@ -211,6 +211,15 @@ export function SvgGenerator() {
     }
   }, [canvasSize, imageLoaded, imageSize, mode, circleOrig, polyOrig, polyClosed, rectOrigA, rectOrigB, radius, strokeWidth, color, zoom, getDisplayMetrics, origToCanvas]);
 
+  const clearShape = () => {
+    setCircleOrig(null);
+    setPolyOrig([]);
+    setPolyClosed(false);
+    setRectOrigA(null);
+    setRectOrigB(null);
+    setSvgOutput("");
+  };
+
   // ── Load image ───────────────────────────────────────────────
   const select = useInputLoader(async ({ path }) => {
     const img = await decodeImage(path);
@@ -281,15 +290,6 @@ export function SvgGenerator() {
         setAllElements((prev) => [...prev, { d, color, sw: strokeWidth }]);
       }
     }
-  };
-
-  const clearShape = () => {
-    setCircleOrig(null);
-    setPolyOrig([]);
-    setPolyClosed(false);
-    setRectOrigA(null);
-    setRectOrigB(null);
-    setSvgOutput("");
   };
 
   const handleExportSvg = async () => {

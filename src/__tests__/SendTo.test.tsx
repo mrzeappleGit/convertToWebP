@@ -3,9 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "../invoke";
 import type { ToolId } from "../workspace/catalog";
 import { InputChooserProvider } from "../workspace/InputChooser";
-import { InputProvider, useOpenInput } from "../workspace/inputs";
-import { SessionProvider } from "../workspace/session";
+import { InputProvider } from "../workspace/InputProvider";
+import { useOpenInput } from "../workspace/inputs";
+import { SessionProvider } from "../workspace/SessionProvider";
 import { Workspace } from "../workspace/Workspace";
+import { SendTo } from "../workspace/SendTo";
 
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 vi.mock("pdfjs-dist", () => ({
@@ -74,6 +76,19 @@ function setup() {
     await waitFor(() => expect(loaded).toBe(true));
   };
 }
+
+it("offers each saved path once, preserving first occurrence and distinguishing equal file names", () => {
+  const paths = ["a/photo.webp", "a/photo.webp", "b/photo.webp"];
+  const { rerender } = render(<SendTo source="converter" paths={paths} />);
+  const picker = screen.getByRole("combobox");
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(picker).toHaveAttribute("title", paths[0]);
+  change(picker, screen.getAllByRole<HTMLOptionElement>("option")[1].value);
+  expect(picker).toHaveAttribute("title", paths[2]);
+  rerender(<SendTo source="converter" paths={paths.slice(0, 2)} />);
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.getByText(/Saved: a\/photo.webp/)).toBeVisible();
+});
 
 it.each(jobs)("$name offers only the selected saved path, excludes itself and survives cancellation", async job => {
   await setup()(job.id, job.input);

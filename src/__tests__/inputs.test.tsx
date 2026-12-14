@@ -3,8 +3,10 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "../invoke";
 import type { Input, ToolId } from "../workspace/catalog";
-import { InputProvider, useOpenInput } from "../workspace/inputs";
-import { SessionProvider, useWorkspace } from "../workspace/session";
+import { InputProvider } from "../workspace/InputProvider";
+import { useOpenInput } from "../workspace/inputs";
+import { SessionProvider } from "../workspace/SessionProvider";
+import { useWorkspace } from "../workspace/session";
 import { Workspace } from "../workspace/Workspace";
 
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));

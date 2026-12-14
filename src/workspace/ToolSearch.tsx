@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { searchTools, type Tool, type ToolId } from "./catalog";
 import { Icon } from "./Dashboard";
-import { Modal, useWorkspace } from "./session";
+import { Modal } from "./SessionProvider";
+import { useWorkspace } from "./session";
 
 export function ToolSummary({ tool }: { tool: Tool }) {
   return <>
@@ -59,7 +60,7 @@ export function ToolSearch({ open, onClose }: { open(id: ToolId): void; onClose(
       </div>
       <div role="status" className="ws-search-status">
         {active ? <><span>{index + 1} of {results.length}</span>
-          <span aria-hidden="true"><kbd>↑</kbd> <kbd>↓</kbd> Select　<kbd>Enter</kbd> Open　<kbd>Esc</kbd> Close</span>
+          <span aria-hidden="true"><kbd>↑</kbd> <kbd>↓</kbd> Select&emsp;<kbd>Enter</kbd> Open&emsp;<kbd>Esc</kbd> Close</span>
         </> : "No tools found. Try another task or format."}
       </div>
     </Modal>

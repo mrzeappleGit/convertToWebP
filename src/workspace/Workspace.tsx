@@ -1,9 +1,10 @@
 import { Component as ReactComponent, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type JSX, type PropsWithChildren } from "react";
-import { LoadFailure } from "./inputs";
+import { LoadFailure } from "./InputProvider";
 import { tools, type ToolId } from "./catalog";
 import { Dashboard, Icon } from "./Dashboard";
-import { useInputActions } from "./InputChooser";
-import { ToolProvider, useWorkspace } from "./session";
+import { useInputActions } from "./chooser";
+import { ToolProvider } from "./SessionProvider";
+import { useDismissOnGoTo, useWorkspace } from "./session";
 import type { Page } from "./tabs";
 import "../styles/workspace.css";
 
@@ -23,6 +24,7 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
   const actions = useInputActions();
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1000);
   const [drawer, setDrawer] = useState(false);
+  useDismissOnGoTo(() => setDrawer(false));
   const trigger = useRef<HTMLButtonElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   const home = useRef<HTMLButtonElement>(null);

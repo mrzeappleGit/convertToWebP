@@ -1333,10 +1333,12 @@ mod tests {
     }
 
     #[test]
-    fn conversion_returns_written_files() {
+    fn conversion_returns_written_files_in_progress_order() {
         let dir = test_folder("convert");
         let source = dir.join("My Photo.PNG");
+        let other = dir.join("Another Photo.png");
         noise_image(16, 16).save(&source).unwrap();
+        noise_image(24, 24).save(&other).unwrap();
         let dest = dir.join("out");
         let args = ConvertImageArgs {
             source_path: dir.to_string_lossy().into_owned(),
@@ -1354,15 +1356,28 @@ mod tests {
         let result = convert_batch(args, |current, total, file| {
             progress.borrow_mut().push((current, total, file.to_owned()));
         }).unwrap();
-        assert_eq!(progress.into_inner(), vec![(1, 1, "My Photo.PNG".to_string())]);
+        let progress = progress.into_inner();
+        assert_eq!(progress.len(), 2);
+        assert_ne!(progress[0].2, progress[1].2);
         let json = serde_json::to_value(result).unwrap();
-        let expected_path = dest.join("my-photo.jpg").to_string_lossy().into_owned();
-        assert_eq!(json["filesProcessed"], 1);
-        assert_eq!(json["totalFiles"], 1);
-        assert_eq!(json["outputPaths"][0], expected_path);
-        assert!(Path::new(&expected_path).is_file());
-        assert_eq!(json["inputSizeBytes"], fs::metadata(source).unwrap().len());
-        assert_eq!(json["outputSizeBytes"], fs::metadata(expected_path).unwrap().len());
+        assert_eq!(json["filesProcessed"], 2);
+        assert_eq!(json["totalFiles"], 2);
+        assert_eq!(json["outputPaths"].as_array().unwrap().len(), 2);
+        let mut written = 0;
+        for (index, (current, total, file)) in progress.into_iter().enumerate() {
+            assert_eq!((current, total), (index + 1, 2));
+            let expected = dest.join(match file.as_str() {
+                "My Photo.PNG" => "my-photo.jpg",
+                "Another Photo.png" => "another-photo.jpg",
+                _ => panic!("Unexpected input {file}"),
+            });
+            assert_eq!(json["outputPaths"][index], expected.to_string_lossy().as_ref());
+            assert!(expected.is_file());
+            written += fs::metadata(expected).unwrap().len();
+        }
+        let read = fs::metadata(source).unwrap().len() + fs::metadata(other).unwrap().len();
+        assert_eq!(json["inputSizeBytes"], read);
+        assert_eq!(json["outputSizeBytes"], written);
         fs::remove_dir_all(dir).unwrap();
     }
 

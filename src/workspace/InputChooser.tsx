@@ -1,32 +1,24 @@
-import { createContext, useContext, useRef, useState, type PropsWithChildren } from "react";
+import { useRef, useState, type PropsWithChildren } from "react";
 import { invoke } from "../invoke";
 import { compatible, type Input, type Tool, type ToolId } from "./catalog";
+import { Chooser, type Actions } from "./chooser";
 import { Icon } from "./Dashboard";
 import { useOpenInput } from "./inputs";
-import { Modal, useWorkspace } from "./session";
+import { Modal } from "./SessionProvider";
+import { useDismissOnGoTo, useWorkspace } from "./session";
 import { ToolSummary } from "./ToolSearch";
 
-type Actions = {
-  choose(paths: string[], exclude?: ToolId): Promise<void>;
-  browse(): void;
-  reopen(path: string, id: ToolId): void;
-};
+type Target = { id: ToolId; expected?: Input["kind"] };
 type Step =
   | { kind: "browse" }
   | { kind: "pending" }
+  | { kind: "retry"; path: string; target: Target }
   | { kind: "choose"; input: Input; destinations: Tool[] }
   | { kind: "error"; message: string; recent?: string };
 
-const Chooser = createContext<Actions | null>(null);
-export function useInputActions() { return useContext(Chooser); }
-export function useChooseInput(): Actions["choose"] {
-  const actions = useInputActions();
-  return actions?.choose ?? (async () => { throw Error("Opening files requires InputChooserProvider"); });
-}
-
 export function InputChooserProvider({ children }: PropsWithChildren) {
   const open = useOpenInput();
-  const { setPrefs, canStartEntry, prompting, installing } = useWorkspace();
+  const { setPrefs, canStartEntry, prompting, isPrompting, installing } = useWorkspace();
   const [step, setStep] = useState<Step | null>(null);
   const request = useRef(0);
 
@@ -36,7 +28,9 @@ export function InputChooserProvider({ children }: PropsWithChildren) {
     setStep(null);
   }
 
-  async function inspect(source: string | (() => Promise<string | null>), exclude?: ToolId, reopen?: ToolId) {
+  useDismissOnGoTo(dismiss);
+
+  async function inspect(source: string | (() => Promise<string | null>), exclude?: ToolId, target?: Target) {
     const current = ++request.current;
     setStep({ kind: "pending" });
     let path: string | null = null;
@@ -47,9 +41,16 @@ export function InputChooserProvider({ children }: PropsWithChildren) {
       const input = await invoke<Input>("inspect_input", { path });
       if (current !== request.current) return;
       if (!input) throw Error("Check that the file or folder still exists and is readable.");
-      if (reopen) {
+      if (target) {
+        if (target.expected && input.kind !== target.expected) {
+          throw Error("The file or folder changed while you were choosing a tool. Select it again.");
+        }
+        if (isPrompting()) {
+          setStep({ kind: "retry", path, target });
+          return;
+        }
         dismiss();
-        await open(reopen, input);
+        await open(target.id, input);
         return;
       }
       const destinations = compatible(input, exclude);
@@ -58,13 +59,13 @@ export function InputChooserProvider({ children }: PropsWithChildren) {
     } catch (error) {
       if (current !== request.current) return;
       const message = path ? `Could not open ${path}.` : "Could not open the picker.";
-      setStep({ kind: "error", message: `${message} ${String(error)}`, recent: reopen && path ? path : undefined });
+      setStep({ kind: "error", message: `${message} ${String(error)}`, recent: target && !target.expected && path ? path : undefined });
     }
   }
 
   const actions: Actions = {
     browse() { if (canStartEntry()) setStep({ kind: "browse" }); },
-    reopen(path, id) { if (canStartEntry()) void inspect(path, undefined, id); },
+    reopen(path, id) { if (canStartEntry()) void inspect(path, undefined, { id }); },
     async choose(paths, exclude) {
       if (!canStartEntry()) return;
       if (paths.length !== 1) {
@@ -76,7 +77,7 @@ export function InputChooserProvider({ children }: PropsWithChildren) {
   };
 
   const title = step?.kind === "browse" ? "Browse" : step?.kind === "pending" ? "Opening…"
-    : step?.kind === "error" ? "Unable to open input" : "Choose a tool";
+    : step?.kind === "retry" ? "Opening paused" : step?.kind === "error" ? "Unable to open input" : "Choose a tool";
   return (
     <Chooser.Provider value={actions}>
       {children}
@@ -103,14 +104,17 @@ export function InputChooserProvider({ children }: PropsWithChildren) {
           {step.kind === "choose" && <div className="ws-options">
             {step.destinations.map(tool => (
               <button key={tool.id} className="ws-option" aria-label={tool.name}
-                onClick={() => { dismiss(); void open(tool.id, step.input); }}>
+                onClick={() => void inspect(step.input.path, undefined, { id: tool.id, expected: step.input.kind })}>
                 <ToolSummary tool={tool} /><Icon name="next" />
               </button>
             ))}
           </div>}
           {step.kind === "error" && <p className="wwk-dialog-body" role="alert">{step.message}</p>}
+          {step.kind === "retry" && <p className="wwk-dialog-body">Retry opening {step.path}?</p>}
           <div className="wwk-dialog-foot">
             <button className="wwk-btn" onClick={dismiss}>{step.kind === "error" ? "Dismiss" : "Cancel"}</button>
+            {step.kind === "retry" &&
+              <button className="wwk-btn" onClick={() => void inspect(step.path, undefined, step.target)}>Retry</button>}
             {step.kind === "error" && step.recent &&
               <button className="wwk-btn" onClick={() => {
                 setPrefs(prev => ({ ...prev, recent: prev.recent.filter(item => item.path !== step.recent) }));

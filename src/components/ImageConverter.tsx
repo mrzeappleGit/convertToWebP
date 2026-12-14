@@ -219,7 +219,7 @@ export function ImageConverter() {
           </div>
           {result && "paths" in result && source.draftPath === undefined &&
             <SendTo source="converter" paths={result.paths} />}
-          <button className="wwk-btn primary block lg" {...source.action(handleRun)}
+          <button className="wwk-btn primary block lg" onMouseDown={source.keepFocus} onClick={() => source.run(handleRun)}
             disabled={busy || !sourceReady || !destPath || (targetSizeBytes !== null && targetSizeBytes <= 0)}>
             ▶ {running ? "Converting…" : "Run"}
           </button>

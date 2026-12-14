@@ -4,9 +4,11 @@ import "./styles/layout.css";
 import { Workspace } from "./workspace/Workspace";
 import { Icon } from "./workspace/Dashboard";
 import { ToolSearch } from "./workspace/ToolSearch";
-import { InputChooserProvider, useChooseInput } from "./workspace/InputChooser";
-import { InputProvider } from "./workspace/inputs";
-import { SessionProvider, useGuard, useWorkspace } from "./workspace/session";
+import { InputChooserProvider } from "./workspace/InputChooser";
+import { useChooseInput } from "./workspace/chooser";
+import { InputProvider } from "./workspace/InputProvider";
+import { SessionProvider } from "./workspace/SessionProvider";
+import { useDismissOnGoTo, useGuard, useWorkspace } from "./workspace/session";
 import { requestClose, subscribeClose, subscribeDrop, useDesktopEvent, watchSubscription } from "./workspace/desktop";
 import { THEMES, applyTheme } from "./themes";
 import { useSettings } from "./useSettings";
@@ -81,6 +83,12 @@ function Shell() {
   const [licOpen, setLicOpen] = useState(false);
   const [licIdx, setLicIdx] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
+  useDismissOnGoTo(() => {
+    setMenuOpen(false);
+    setSearchOpen(false);
+    setAboutOpen(false);
+    setLicOpen(false);
+  });
 
   // Update state
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -325,7 +333,7 @@ function Shell() {
                         <div className="row gap-3 center">
                           {updateInfo!.downloadUrl && (
                             <button className="wwk-btn primary sm" onClick={async () => {
-                              if (!await guard("install")) { setAboutOpen(false); return; }
+                              if (!await guard("install")) return;
                               setUpdateInstalling(true);
                               setUpdateError("");
                               setUpdateProgress("Starting download...");

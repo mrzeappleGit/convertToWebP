@@ -21,7 +21,7 @@ export interface Input {
 }
 
 const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
-const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
+export const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
 const imageFolder = "image folder";
 
 export const tools: Tool[] = [

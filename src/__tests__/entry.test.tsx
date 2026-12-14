@@ -3,9 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../App";
 import { invoke } from "../invoke";
-import { InputChooserProvider, useChooseInput } from "../workspace/InputChooser";
-import { InputProvider } from "../workspace/inputs";
-import { SessionProvider } from "../workspace/session";
+import { InputChooserProvider } from "../workspace/InputChooser";
+import { useChooseInput } from "../workspace/chooser";
+import { InputProvider } from "../workspace/InputProvider";
+import { SessionProvider } from "../workspace/SessionProvider";
 
 const { onDragDropEvent, onCloseRequested } = vi.hoisted(() => ({
   onDragDropEvent: vi.fn(), onCloseRequested: vi.fn(),
@@ -27,6 +28,7 @@ const drop = async (...paths: string[]) => {
   await waitFor(() => expect(onDragDropEvent).toHaveBeenCalledOnce());
   await act(async () => onDragDropEvent.mock.calls[0][0]({ payload: { type: "drop", paths } }));
 };
+const chooseTool = (name: string) => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -188,6 +190,55 @@ it("keeps a quit warning in front of a late inspection and resumes the chooser o
   expect(button("File Renamer")).toHaveFocus();
 });
 
+it("offers a retry when a recent file finishes inspection during a quit prompt", async () => {
+  localStorage.setItem(storageKey, JSON.stringify({ recent: [{ path: "note.md", tool: "renamer", at: 3 }] }));
+  render(<App />);
+  click("Text");
+  click("Text Formatter");
+  fireEvent.change(await screen.findByPlaceholderText(/Type or paste/), { target: { value: "unsaved" } });
+  click("Go Home");
+  let resolve!: (value: unknown) => void;
+  vi.mocked(invoke).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  click(/Open note.md/);
+  act(() => { void onCloseRequested.mock.calls[0][0]({ preventDefault: vi.fn() }); });
+  await act(async () => resolve({ path: "note.md", kind: "file", hasImages: false }));
+  expect(button("Keep editing")).toHaveFocus();
+  expect(screen.queryByRole("tab", { name: "File Renamer" })).toBeNull();
+  await act(async () => { click("Keep editing"); });
+  click("Retry");
+  expect(await screen.findByDisplayValue("note.md")).toBeVisible();
+  expect(calls("inspect_input")).toHaveLength(2);
+});
+
+it.each(["File Renamer", "Video Converter", "Video Compressor"])("keeps the previous %s input and history when a chosen file disappears", async name => {
+  render(<App />);
+  await drop("previous.mp4");
+  chooseTool(name);
+  expect(await screen.findByDisplayValue("previous.mp4")).toBeVisible();
+  const history = JSON.parse(localStorage.getItem(storageKey)!).recent;
+  expect(history[0].path).toBe("previous.mp4");
+  await drop("deleted.mp4");
+  vi.mocked(invoke).mockRejectedValueOnce(Error("File missing"));
+  chooseTool(name);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/deleted.mp4.*File missing/);
+  click("Dismiss");
+  expect(screen.getByDisplayValue("previous.mp4")).toBeVisible();
+  expect(JSON.parse(localStorage.getItem(storageKey)!).recent).toEqual(history);
+});
+
+it.each([
+  ["test.txt", "File Renamer", /changed/i],
+  ["/photos", "Image Converter", /cannot open/i],
+] as const)("rejects a change in kind or compatibility for %s before activating %s", async (path, name, error) => {
+  render(<App />);
+  await drop(path);
+  vi.mocked(invoke).mockResolvedValueOnce({ path, kind: "folder", hasImages: false });
+  chooseTool(name);
+  expect(await screen.findByRole("alert")).toHaveTextContent(error);
+  expect(screen.queryByRole("tab")).toBeNull();
+  expect(calls("list_source_files")).toHaveLength(0);
+});
+
 it("routes drops over visible and hidden tools through the same chooser, retaining edits", async () => {
   render(<App />);
   click("File Renamer");
@@ -212,7 +263,7 @@ it("routes drops over visible and hidden tools through the same chooser, retaini
   press("k", { ctrlKey: true });
   await drop("test.md");
   expect(screen.queryByRole("combobox")).toBeNull();
-  expect(calls("inspect_input")).toHaveLength(2);
+  expect(calls("inspect_input").map(([, args]) => args?.path)).toEqual(["/docs/readme.md", "/docs/readme.md", "notes.csv"]);
   expect(calls("execute_rename")).toHaveLength(0);
 });
 

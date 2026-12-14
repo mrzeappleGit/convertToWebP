@@ -102,7 +102,8 @@ export function FileRenamer() {
             <button className="wwk-btn" disabled={pending} onClick={() => browse("file")}>📄 Browse</button>
           </div>
           <div style={{ marginTop: 10 }}>
-            <button className="wwk-btn" disabled={pending} {...source.action(input => track(handlePreview(input)))}>Preview rename</button>
+            <button className="wwk-btn" disabled={pending} onMouseDown={source.keepFocus}
+              onClick={() => source.run(input => track(handlePreview(input)))}>Preview rename</button>
           </div>
         </Section>
 
@@ -130,7 +131,8 @@ export function FileRenamer() {
         )}
 
         <div className="row gap-3 center" style={{ marginTop: 8 }}>
-          <button className="wwk-btn primary lg" disabled={!canRename} {...source.action(input => track(handleRename(input)))}>✓ Rename Files</button>
+          <button className="wwk-btn primary lg" disabled={!canRename} onMouseDown={source.keepFocus}
+            onClick={() => source.run(input => track(handleRename(input)))}>✓ Rename Files</button>
           <div className="row gap-4 center" style={{ marginLeft: "auto", fontSize: 11.5 }}>
             <span className="row gap-1 center"><span className="wwk-dot ok" /> Ready: {stats.ready}</span>
             <span className="row gap-1 center"><span className="wwk-dot active" /> Modified: {stats.modified}</span>

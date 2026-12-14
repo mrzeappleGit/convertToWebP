@@ -4,7 +4,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import App from "../App";
 import { VideoConverter } from "../components/VideoConverter";
 import { invoke } from "../invoke";
-import { SessionProvider, ToolProvider, useGuard, useToolStatus, useWorkspace } from "../workspace/session";
+import { SessionProvider, ToolProvider } from "../workspace/SessionProvider";
+import { useGuard, useToolStatus, useWorkspace } from "../workspace/session";
 
 const { onCloseRequested, listen, close } = vi.hoisted(() => ({
   onCloseRequested: vi.fn(), listen: vi.fn(), close: vi.fn(),
@@ -175,6 +176,38 @@ it("requires consent before a mocked install, locks the workspace and releases i
   click("Keep editing");
 });
 
+it.each(["search", "About", "Licenses", "chooser", "drawer"])("keeps %s on Stay here and dismisses it on Go to", async overlay => {
+  vi.stubGlobal("innerWidth", 800);
+  render(<App />);
+  click("File Renamer");
+  const preview = await screen.findByText("Preview rename");
+  let finish!: (items: []) => void;
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(preview);
+  click("Go Home");
+  if (overlay === "search") click("Find a tool");
+  else if (overlay === "drawer") click("Open navigation");
+  else if (overlay === "chooser") {
+    click("Browse");
+    click("File");
+    await screen.findByText("map.png");
+  } else {
+    click("Menu");
+    click(new RegExp(overlay));
+    if (overlay === "About") await screen.findByText(/Install Update/);
+  }
+  const name = screen.getByRole("dialog").textContent;
+  await (await nativeClose()).pending;
+  click("Stay here");
+  expect(screen.getByRole("dialog").textContent).toBe(name);
+  expect(preview).not.toBeVisible();
+  await (await nativeClose()).pending;
+  click("Go to File Renamer");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(preview).toBeVisible();
+  await act(async () => { finish([]); });
+});
+
 it("busy hidden preview blocks quit and update installation, offering navigation", async () => {
   let finish!: (items: []) => void;
   render(<App />);
@@ -192,6 +225,7 @@ it("busy hidden preview blocks quit and update installation, offering navigation
   click(/About|Update Available/);
   fireEvent.click(await screen.findByText(/Install Update/));
   click(/Go to File Renamer/);
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(invoke).not.toHaveBeenCalledWith("download_and_install_update", expect.anything());
   expect(preview).toBeVisible();
   await act(async () => { finish([]); });

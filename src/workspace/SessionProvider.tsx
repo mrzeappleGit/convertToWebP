@@ -1,61 +1,12 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useReducer, useRef, useState,
-  type ComponentProps, type Dispatch, type PropsWithChildren, type SetStateAction } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type PropsWithChildren } from "react";
+import { WorkspaceContext, ToolContext } from "./session";
 import { tools, type ToolId } from "./catalog";
 import { checkWork, GuardContext, type Action, type Guard, type Status } from "./guards";
-import { useWorkspacePrefs, type Prefs } from "./preferences";
-import { changeTab, type Tabs } from "./tabs";
-
-export { useGuard } from "./guards";
-
-interface Session {
-  tabs: Tabs;
-  dispatch: Dispatch<Parameters<typeof changeTab>[1]>;
-  prefs: Prefs;
-  setPrefs: Dispatch<SetStateAction<Prefs>>;
-  busy: (id: ToolId) => boolean;
-  transferring: (id: ToolId) => boolean;
-  setTransferring: (id: ToolId, value: boolean) => void;
-  claimTransfer: (id: ToolId) => boolean;
-  installing: boolean;
-  prompting: boolean;
-  canStartEntry: () => boolean;
-  setInstalling: (value: boolean) => void;
-  closeTab: (id: ToolId, onApproved: () => void) => void;
-  report: (id: ToolId, status?: Status) => void;
-}
-
-const WorkspaceContext = createContext<Session | null>(null);
-const ToolContext = createContext<{ id: ToolId; active: boolean } | null>(null);
-
-export function useWorkspace() {
-  const session = useContext(WorkspaceContext);
-  if (!session) throw new Error("Workspace needs a SessionProvider");
-  return session;
-}
-
-export function useTool() { return useContext(ToolContext); }
+import { useWorkspacePrefs } from "./preferences";
+import { changeTab } from "./tabs";
 
 export function ToolProvider({ id, active, children }: PropsWithChildren<{ id: ToolId; active: boolean }>) {
   return <ToolContext.Provider value={{ id, active }}>{children}</ToolContext.Provider>;
-}
-
-export function useToolStatus(busy: boolean, dirty: boolean) {
-  const id = useTool()?.id;
-  const report = useContext(WorkspaceContext)?.report;
-  useLayoutEffect(() => {
-    if (id && report) report(id, { busy, dirty });
-  }, [id, report, busy, dirty]);
-  useLayoutEffect(() => () => { if (id && report) report(id); }, [id, report]);
-}
-
-/** Count overlapping async reads and dialogs until the last one settles. */
-export function usePending() {
-  const [count, setCount] = useState(0);
-  const track = useCallback(<T,>(promise: Promise<T>) => {
-    setCount(n => n + 1);
-    return promise.finally(() => setCount(n => n - 1));
-  }, []);
-  return [count > 0, track] as const;
 }
 
 type Prompt = { action: Action; busy: boolean; ids: ToolId[] };
@@ -126,6 +77,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [transferIds, setTransferIds] = useState(new Set<ToolId>());
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const pending = useRef<{ resolve?: (ok: boolean) => void } | null>(null);
+  const overlays = useRef(new Set<() => void>());
+  const onGoTo = useCallback((dismiss: () => void) => {
+    overlays.current.add(dismiss);
+    return () => { overlays.current.delete(dismiss); };
+  }, []);
   const canStartEntry = useCallback(() => !installLock.current && !pending.current
     && !document.querySelector('[aria-modal="true"], dialog[open]'), []);
 
@@ -177,7 +133,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
     setPrompt(null);
     pending.current?.resolve?.(discard);
     pending.current = null;
-    if (goTo) dispatch({ open: goTo });
+    if (goTo) {
+      for (const dismiss of overlays.current) dismiss();
+      dispatch({ open: goTo });
+    }
   }
 
   function closeTab(id: ToolId, onApproved: () => void) {
@@ -189,7 +148,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   return (
     <WorkspaceContext.Provider value={{ tabs, dispatch, prefs, setPrefs, report, closeTab,
-      installing, prompting: !!prompt, canStartEntry, setInstalling, setTransferring, claimTransfer,
+      installing, prompting: !!prompt, isPrompting: () => !!pending.current, onGoTo,
+      canStartEntry, setInstalling, setTransferring, claimTransfer,
       transferring: id => transferIds.has(id),
       busy: id => busyIds.has(id) || transferIds.has(id) }}>
       <GuardContext.Provider value={guard}>{children}</GuardContext.Provider>
