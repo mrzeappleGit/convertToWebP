@@ -3,6 +3,7 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { usePending, useToolStatus } from "../workspace/session";
 import * as pdfjsLib from "pdfjs-dist";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.mjs", import.meta.url).toString();
@@ -29,10 +30,12 @@ export function PdfToImage() {
   const [page, setPage] = useState(1);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const docRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [pending, track] = usePending();
+  useToolStatus(pending || converting, false);
 
   useEffect(() => {
     if (!pdfPath) return;
-    (async () => {
+    void track((async () => {
       try {
         const b64 = await invoke<string>("read_file_base64", { path: pdfPath });
         const data = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
@@ -40,10 +43,10 @@ export function PdfToImage() {
         docRef.current = doc;
         setPageCount(doc.numPages);
         setPage(1);
-        renderPage(doc, 1);
+        await renderPage(doc, 1);
       } catch (e) { console.error(e); }
-    })();
-  }, [pdfPath]);
+    })());
+  }, [pdfPath, track]);
 
   const renderPage = async (doc: pdfjsLib.PDFDocumentProxy, num: number) => {
     const pg = await doc.getPage(num);
@@ -57,7 +60,7 @@ export function PdfToImage() {
   const changePage = (d: number) => {
     const n = Math.max(1, Math.min(pageCount, page + d));
     setPage(n);
-    if (docRef.current) renderPage(docRef.current, n);
+    if (docRef.current) void track(renderPage(docRef.current, n)).catch(console.error);
   };
 
   const handleConvert = async () => {
@@ -86,7 +89,7 @@ export function PdfToImage() {
             <div className="wwk-field-row">
               <input className="wwk-input" value={pdfPath} onChange={e => setPdfPath(e.target.value)} placeholder="Select a PDF…" />
               <button className="wwk-btn" onClick={async () => {
-                const p = await invoke<string | null>("pick_file", { title: "Select PDF", filters: [{ name: "PDF", extensions: ["pdf"] }] });
+                const p = await track(invoke<string | null>("pick_file", { title: "Select PDF", filters: [{ name: "PDF", extensions: ["pdf"] }] }));
                 if (p) setPdfPath(p);
               }}>📄 Browse</button>
             </div>
@@ -112,7 +115,7 @@ export function PdfToImage() {
               {output.startsWith("Error") ? <span style={{ color: "var(--error)" }}>{output}</span> : <>Saved: {output}</>}
             </div>
           )}
-          <button className="wwk-btn primary block lg" onClick={handleConvert} disabled={converting || !pdfPath}>
+          <button className="wwk-btn primary block lg" onClick={handleConvert} disabled={converting || pending || !pdfPath}>
             ⬇ {converting ? "Converting…" : "Convert PDF"}
           </button>
         </div>
@@ -124,9 +127,9 @@ export function PdfToImage() {
             <div className="wwk-section-label"><span>Preview</span></div>
             {pageCount > 1 && (
               <div className="row gap-2 center" style={{ fontSize: 12 }}>
-                <button className="wwk-btn sm" onClick={() => changePage(-1)} disabled={page <= 1}>‹</button>
+                <button className="wwk-btn sm" onClick={() => changePage(-1)} disabled={pending || page <= 1}>‹</button>
                 <span className="mono tnum">Page {page} / {pageCount}</span>
-                <button className="wwk-btn sm" onClick={() => changePage(1)} disabled={page >= pageCount}>›</button>
+                <button className="wwk-btn sm" onClick={() => changePage(1)} disabled={pending || page >= pageCount}>›</button>
               </div>
             )}
           </div>

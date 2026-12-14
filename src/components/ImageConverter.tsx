@@ -3,6 +3,8 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { usePending, useToolStatus } from "../workspace/session";
+import { useDesktopEvent } from "../workspace/desktop";
 
 const ALL_FORMATS = ["WebP", "PNG", "JPEG", "JPEGLI", "AVIF", "TIFF", "BMP", "GIF", "ICO"];
 
@@ -53,22 +55,32 @@ export function ImageConverter() {
   const [running, setRunning] = useState(false);
   const [stats, setStats] = useState("");
   const [queueFiles, setQueueFiles] = useState<QueueFile[]>([]);
+  const [pending, track] = usePending();
+  useToolStatus(pending || running, false);
+  useDesktopEvent<{ current: number; total: number }>("convert-progress", ({ current, total }) => {
+    if (!running) return;
+    setProgress(Math.round(((current - 1) / total) * 100));
+    setQueueFiles(prev => prev.map((f, i) => ({
+      ...f,
+      status: i < current - 1 ? "done" : i === current - 1 ? "processing" : "pending",
+    })));
+  });
 
   const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const args = type === "folder" ? { title: "Select folder" } : {
       title: "Select image", filters: [{ name: "Images", extensions: ["jpg","jpeg","png","gif","bmp","webp","tiff","avif"] }],
     };
-    const path = await invoke<string | null>(cmd, args);
+    const path = await track(invoke<string | null>(cmd, args));
     if (path) setter(path);
   };
 
   useEffect(() => {
     if (!sourcePath) { setQueueFiles([]); return; }
-    invoke<{ name: string; size: number; path: string }[]>("list_source_files", { sourcePath })
+    track(invoke<{ name: string; size: number; path: string }[]>("list_source_files", { sourcePath }))
       .then(files => setQueueFiles(files.map(f => ({ name: f.name, size: f.size, status: "pending" as const }))))
       .catch(() => setQueueFiles([]));
-  }, [sourcePath]);
+  }, [sourcePath, track]);
 
   const targetSizeBytes = compress && sizeMode === "target"
     ? Math.round((Number(targetSize) || 0) * (targetUnit === "MB" ? 1048576 : 1024))
@@ -79,19 +91,7 @@ export function ImageConverter() {
     setRunning(true); setProgress(0); setStats("");
     setQueueFiles(prev => prev.map(f => ({ ...f, status: "pending" as const })));
 
-    let unlisten: (() => void) | undefined;
     try {
-      if (window.__TAURI_INTERNALS__) {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen<{ current: number; total: number; file: string }>("convert-progress", (event) => {
-          const { current, total } = event.payload;
-          setProgress(Math.round(((current - 1) / total) * 100));
-          setQueueFiles(prev => prev.map((f, i) => ({
-            ...f,
-            status: i < current - 1 ? "done" : i === current - 1 ? "processing" : "pending",
-          })));
-        });
-      }
       const r = await invoke<ConvertResult>(
         "convert_images", { args: { sourcePath, destPath, format: format.toLowerCase(), quality, convert, compress, rename, resize, resizePercent, targetSizeBytes } }
       );
@@ -101,7 +101,7 @@ export function ImageConverter() {
       const files = r.filesProcessed === 1 ? "1 file" : `${r.filesProcessed} files`;
       setStats(`${files} · saved ${saved}% (${formatSize(r.inputSizeBytes)} input)`);
     } catch (e: any) { setStats(`Error: ${e}`); }
-    finally { unlisten?.(); setRunning(false); }
+    finally { setRunning(false); }
   };
 
   return (

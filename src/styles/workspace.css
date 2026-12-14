@@ -155,3 +155,8 @@
   .ws-card strong { font-size: 13px; }
   .ws-card small { font-size: 12px; }
 }
+
+.ws-guard { margin: auto; padding: 0; color: var(--text); }
+.ws-guard::backdrop { background: rgb(0 0 0 / 50%); backdrop-filter: blur(6px); }
+.ws-guard .wwk-dialog-foot { flex-wrap: wrap; }
+.ws-guard p { margin: 12px 0 0; font-weight: 600; }

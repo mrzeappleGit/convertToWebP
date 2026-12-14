@@ -3,6 +3,8 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { usePending, useToolStatus } from "../workspace/session";
+import { useDesktopEvent } from "../workspace/desktop";
 
 const UNIT_BYTES: Record<string, number> = { MB: 1048576, GB: 1073741824 };
 
@@ -35,18 +37,9 @@ export function VideoCompressor() {
   const [log, setLog] = useState<string[]>([]);
   const logEnd = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    (async () => {
-      if (window.__TAURI_INTERNALS__) {
-        const { listen } = await import("@tauri-apps/api/event");
-        const un = await listen<string>("compress-log", e => setLog(p => [...p, e.payload]));
-        if (cancelled) un(); else unlisten = un;
-      }
-    })();
-    return () => { cancelled = true; unlisten?.(); };
-  }, []);
+  const [pending, track] = usePending();
+  useToolStatus(pending || running, false);
+  useDesktopEvent<string>("compress-log", line => setLog(p => [...p, line]));
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
   const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
@@ -54,7 +47,7 @@ export function VideoCompressor() {
     const a = type === "folder" ? { title: "Output folder" } : {
       title: "Select video", filters: [{ name: "Video", extensions: ["mp4","webm","avi","mkv","mov","flv","wmv"] }],
     };
-    const p = await invoke<string | null>(cmd, a);
+    const p = await track(invoke<string | null>(cmd, a));
     if (p) setter(p);
   };
 

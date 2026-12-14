@@ -2,6 +2,8 @@ import { useState, useRef, useEffect } from "react";
 import "./styles/theme.css";
 import "./styles/layout.css";
 import { Workspace } from "./workspace/Workspace";
+import { SessionProvider, useGuard, useWorkspace } from "./workspace/session";
+import { requestClose, subscribeClose, useDesktopEvent, watchSubscription } from "./workspace/desktop";
 import { THEMES, applyTheme } from "./themes";
 import { useSettings } from "./useSettings";
 import { invoke } from "./invoke";
@@ -52,6 +54,12 @@ async function openUrl(url: string) {
 }
 
 function App() {
+  return <SessionProvider><Shell /></SessionProvider>;
+}
+
+function Shell() {
+  const guard = useGuard();
+  const { installing: updateInstalling, setInstalling: setUpdateInstalling } = useWorkspace();
   const { settings, updateSettings } = useSettings();
   const [activeLabel, setActiveLabel] = useState("Home");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -65,21 +73,11 @@ function App() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateChecked, setUpdateChecked] = useState(false);
-  const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgress, setUpdateProgress] = useState("");
   const [updateError, setUpdateError] = useState("");
 
-  // Listen for update progress events
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    (async () => {
-      if (window.__TAURI_INTERNALS__) {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen<string>("update-progress", (e) => setUpdateProgress(e.payload));
-      }
-    })();
-    return () => { unlisten?.(); };
-  }, []);
+  useDesktopEvent<string>("update-progress", setUpdateProgress);
+  useEffect(() => watchSubscription(active => subscribeClose(async () => active() && await guard("quit"))), [guard]);
 
   // Apply theme from settings
   useEffect(() => { applyTheme(settings.theme); }, [settings.theme]);
@@ -138,14 +136,6 @@ function App() {
       if (window.__TAURI_INTERNALS__) {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         await getCurrentWindow().toggleMaximize();
-      }
-    } catch {}
-  };
-  const windowClose = async () => {
-    try {
-      if (window.__TAURI_INTERNALS__) {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        await getCurrentWindow().close();
       }
     } catch {}
   };
@@ -233,7 +223,7 @@ function App() {
           <button className="wwk-winbtn" onClick={windowToggleMaximize} aria-label="Maximize">
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="0.6" y="0.6" width="8.8" height="8.8" rx="1"/></svg>
           </button>
-          <button className="wwk-winbtn close" onClick={windowClose} aria-label="Close">
+          <button className="wwk-winbtn close" onClick={() => void requestClose().catch(console.error)} aria-label="Close">
             <svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><line x1="1" y1="1" x2="9" y2="9"/><line x1="9" y1="1" x2="1" y2="9"/></svg>
           </button>
         </div>
@@ -243,7 +233,7 @@ function App() {
 
       {/* About / Update Dialog */}
       {aboutOpen && (
-        <div className="wwk-overlay" onClick={() => setAboutOpen(false)}>
+        <div className="wwk-overlay" onClick={() => { if (!updateInstalling) setAboutOpen(false); }}>
           <div className="wwk-dialog" onClick={e => e.stopPropagation()}>
             <div className="wwk-dialog-head">
               <div className="row gap-3 center">
@@ -259,7 +249,7 @@ function App() {
                   <div className="dim mono tnum" style={{ fontSize: 11, marginTop: 2 }}>v{VERSION}</div>
                 </div>
               </div>
-              <button className="wwk-iconbtn" onClick={() => setAboutOpen(false)}>✕</button>
+              <button className="wwk-iconbtn" disabled={updateInstalling} onClick={() => setAboutOpen(false)}>✕</button>
             </div>
             <div className="wwk-dialog-body">
               <p style={{ margin: 0, color: "var(--text-muted)", fontSize: 12.5, lineHeight: 1.6 }}>
@@ -294,6 +284,7 @@ function App() {
                         <div className="row gap-3 center">
                           {updateInfo!.downloadUrl && (
                             <button className="wwk-btn primary sm" onClick={async () => {
+                              if (!await guard("install")) { setAboutOpen(false); return; }
                               setUpdateInstalling(true);
                               setUpdateError("");
                               setUpdateProgress("Starting download...");
@@ -350,7 +341,7 @@ function App() {
               </div>
             </div>
             <div className="wwk-dialog-foot">
-              <button className="wwk-btn primary" onClick={() => setAboutOpen(false)}>Done</button>
+              <button className="wwk-btn primary" disabled={updateInstalling} onClick={() => setAboutOpen(false)}>Done</button>
             </div>
           </div>
         </div>

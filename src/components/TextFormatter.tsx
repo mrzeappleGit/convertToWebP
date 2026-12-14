@@ -1,4 +1,5 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { useToolStatus } from "../workspace/session";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { usePersistentState } from "../useSettings";
@@ -27,13 +28,27 @@ function transformText(input: string, mode: string): string {
 export function TextFormatter() {
   const [input, setInput] = useState("");
   const [mode, setMode] = usePersistentState("cipherloom.text.mode", "slug");
-  const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState<{ input: string; mode: string } | null>(null);
+  const [copying, setCopying] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const copied = saved?.input === input && saved.mode === mode;
+  useToolStatus(copying, !!input && !copied);
   const result = useMemo(() => transformText(input, mode), [input, mode]);
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(result);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }, [result]);
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(""), 1500);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+  const handleCopy = async () => {
+    setCopying(true);
+    try {
+      await navigator.clipboard.writeText(result);
+      setSaved({ input, mode });
+      setFeedback("✓ Copied");
+    } catch {
+      setFeedback("Copy failed");
+    } finally { setCopying(false); }
+  };
 
   return (
     <div className="wwk-single">
@@ -63,8 +78,9 @@ export function TextFormatter() {
           </div>
         </Section>
 
-        <button className="wwk-btn primary" onClick={handleCopy}>
-          {copied ? "✓ Copied" : "📋 Copy result"}
+        {feedback === "Copy failed" && <span role="alert">{feedback}</span>}
+        <button className="wwk-btn primary" disabled={copying} onClick={handleCopy}>
+          {copied && feedback === "✓ Copied" ? feedback : "📋 Copy result"}
         </button>
       </div>
     </div>

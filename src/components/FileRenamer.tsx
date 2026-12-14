@@ -3,6 +3,7 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { usePending, useToolStatus } from "../workspace/session";
 
 const CASE_OPTIONS = ["original", "lowercase", "UPPERCASE", "Title Case"];
 
@@ -27,6 +28,8 @@ export function FileRenamer() {
   const [caseMode, setCaseMode] = usePersistentState("cipherloom.renamer.caseMode", "original");
   const [previewItems, setPreviewItems] = useState<PreviewItem[]>([]);
   const [stats, setStats] = useState({ ready: 0, modified: 0, errors: 0 });
+  const [pending, track] = usePending();
+  useToolStatus(pending, false);
 
   const args = () => ({ folderPath, singleFilePath: filePath, prefix, suffix, slug, caseMode });
 
@@ -50,7 +53,7 @@ export function FileRenamer() {
   const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const a = type === "folder" ? { title: "Select folder" } : { title: "Select file", filters: [{ name: "All", extensions: ["*"] }] };
-    const p = await invoke<string | null>(cmd, a);
+    const p = await track(invoke<string | null>(cmd, a));
     if (p) setter(p);
   };
 
@@ -86,7 +89,7 @@ export function FileRenamer() {
             <button className="wwk-btn" onClick={() => browse("file", setFilePath)}>📄 Browse</button>
           </div>
           <div style={{ marginTop: 10 }}>
-            <button className="wwk-btn" onClick={handlePreview}>Preview rename</button>
+            <button className="wwk-btn" disabled={pending} onClick={() => track(handlePreview())}>Preview rename</button>
           </div>
         </Section>
 
@@ -114,7 +117,7 @@ export function FileRenamer() {
         )}
 
         <div className="row gap-3 center" style={{ marginTop: 8 }}>
-          <button className="wwk-btn primary lg" onClick={handleRename}>✓ Rename Files</button>
+          <button className="wwk-btn primary lg" disabled={pending} onClick={() => track(handleRename())}>✓ Rename Files</button>
           <div className="row gap-4 center" style={{ marginLeft: "auto", fontSize: 11.5 }}>
             <span className="row gap-1 center"><span className="wwk-dot ok" /> Ready: {stats.ready}</span>
             <span className="row gap-1 center"><span className="wwk-dot active" /> Modified: {stats.modified}</span>

@@ -3,6 +3,7 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { usePending, useToolStatus } from "../workspace/session";
 
 type Point = { x: number; y: number };
 
@@ -32,6 +33,10 @@ export function SvgGenerator() {
   const [polyClosed, setPolyClosed] = useState(false);
   const [rectOrigA, setRectOrigA] = useState<Point | null>(null);
   const [rectOrigB, setRectOrigB] = useState<Point | null>(null);
+  const [exportedCount, setExportedCount] = useState(0);
+  const [pending, track] = usePending();
+  const draft = (polyOrig.length > 0 && !polyClosed) || (!!rectOrigA && !rectOrigB);
+  useToolStatus(pending, draft || allElements.length !== exportedCount);
 
   // ── Coordinate mapping ──────────────────────────────────────
   const getDisplayMetrics = useCallback(() => {
@@ -217,15 +222,19 @@ export function SvgGenerator() {
         : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "image/png";
       const src = `data:${mime};base64,${b64}`;
       const img = new Image();
-      img.onload = () => {
-        imageRef.current = img;
-        setImageSize({ w: img.width, h: img.height });
-        setImageLoaded(true);
-        setZoom(1);
-        setPan({ x: 0, y: 0 });
-        clearShape();
-      };
-      img.src = src;
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = reject;
+        img.src = src;
+      });
+      imageRef.current = img;
+      setImageSize({ w: img.width, h: img.height });
+      setImageLoaded(true);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      clearShape();
+      setAllElements([]);
+      setExportedCount(0);
     } catch (e) {
       console.error("Failed to load image:", e);
     }
@@ -305,6 +314,7 @@ export function SvgGenerator() {
     });
     if (path) {
       await invoke("write_string_to_file", { content, path });
+      setExportedCount(allElements.length);
     }
   };
 
@@ -327,7 +337,7 @@ export function SvgGenerator() {
       {/* Canvas */}
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0, borderRight: "1px solid var(--border)", position: "relative" }}>
         <div className="row between center" style={{ padding: "10px 16px", flexShrink: 0 }}>
-          <button className="wwk-btn" onClick={handleLoadImage}>📁 Load Image</button>
+          <button className="wwk-btn" disabled={pending} onClick={() => track(handleLoadImage())}>📁 Load Image</button>
           <div className="row gap-1 center" style={{
             background: "linear-gradient(180deg, var(--surface-2), var(--surface-1))",
             border: "1px solid var(--border)", borderRadius: 8, padding: 4,
@@ -403,8 +413,8 @@ export function SvgGenerator() {
         <div className="wwk-panel-pinned">
           <div className="row gap-2">
             <button className="wwk-btn" onClick={clearShape}>Clear</button>
-            <button className="wwk-btn" onClick={() => navigator.clipboard.writeText(svgOutput)}>📋 Copy</button>
-            <button className="wwk-btn primary" onClick={handleExportSvg} style={{ marginLeft: "auto" }}>Export SVG</button>
+            <button className="wwk-btn" disabled={pending} onClick={() => track(navigator.clipboard.writeText(svgOutput)).catch(console.error)}>📋 Copy</button>
+            <button className="wwk-btn primary" disabled={pending} onClick={() => track(handleExportSvg()).catch(console.error)} style={{ marginLeft: "auto" }}>Export SVG</button>
           </div>
         </div>
       </div>

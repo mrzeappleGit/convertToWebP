@@ -3,6 +3,8 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { usePending, useToolStatus } from "../workspace/session";
+import { useDesktopEvent } from "../workspace/desktop";
 
 const V_CODECS: Record<string, string[]> = { mp4: ["H.264", "H.265 (HEVC)"], webm: ["VP9"] };
 const V_MAP: Record<string, string> = { "H.264": "libx264", "H.265 (HEVC)": "libx265", "VP9": "libvpx-vp9" };
@@ -23,17 +25,10 @@ export function VideoConverter() {
   const [log, setLog] = useState<string[]>([]);
   const logEnd = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const unlisteners: (() => void)[] = [];
-    (async () => {
-      if (window.__TAURI_INTERNALS__) {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisteners.push(await listen<string>("ffmpeg-log", e => setLog(p => [...p, e.payload])));
-        unlisteners.push(await listen<number>("ffmpeg-log-progress", e => setProgress(Math.round(e.payload))));
-      }
-    })();
-    return () => unlisteners.forEach(u => u());
-  }, []);
+  const [pending, track] = usePending();
+  useToolStatus(pending || converting, false);
+  useDesktopEvent<string>("ffmpeg-log", line => setLog(p => [...p, line]));
+  useDesktopEvent<number>("ffmpeg-log-progress", percent => setProgress(Math.round(percent)));
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
   const onFmtChange = (f: string) => {
@@ -49,7 +44,7 @@ export function VideoConverter() {
     const a = type === "folder" ? { title: "Output folder" } : {
       title: "Select video", filters: [{ name: "Video", extensions: ["mp4","webm","avi","mkv","mov","flv","wmv"] }],
     };
-    const p = await invoke<string | null>(cmd, a);
+    const p = await track(invoke<string | null>(cmd, a));
     if (p) setter(p);
   };
 

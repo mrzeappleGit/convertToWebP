@@ -1,16 +1,15 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useReducer, useRef, useState, type JSX } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
 import { tools, type ToolId } from "./catalog";
 import { Dashboard, Icon } from "./Dashboard";
-import { useWorkspacePrefs } from "./preferences";
-import { changeTab, type Page } from "./tabs";
+import { ToolProvider, useWorkspace } from "./session";
+import type { Page } from "./tabs";
 import "../styles/workspace.css";
 
 const panes = new Map(tools.map(tool => [tool.id, { ...tool, Component: lazy(tool.load) }]));
 const categories = [...new Set(tools.map(tool => tool.category))];
 
 export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.Element {
-  const [tabs, dispatch] = useReducer(changeTab, { opened: [], mru: [], active: null, page: "Home" });
-  const [prefs, setPrefs] = useWorkspacePrefs();
+  const { tabs, dispatch, prefs, setPrefs, busy, transferring, closeTab, installing } = useWorkspace();
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1000);
   const [drawer, setDrawer] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -81,7 +80,7 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
   );
 
   return (
-    <div className="ws-shell">
+    <div className="ws-shell" inert={installing}>
       <div className="ws-strip">
         {narrow && <button ref={trigger} aria-label="Open navigation" aria-expanded={drawer}
           onClick={() => setDrawer(true)}><Icon name="panel" /></button>}
@@ -94,7 +93,7 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
             const tool = panes.get(id)!;
             return (
               <div className="ws-tab" key={id} role="presentation">
-                <button role="tab" aria-selected={id === tabs.active} id={`tab-${id}`}
+                <button role="tab" aria-selected={id === tabs.active} id={`tab-${id}`} aria-busy={busy(id)}
                   aria-controls={`pane-${id}`} onClick={() => open(id)}
                   onKeyDown={event => {
                     const count = tabs.opened.length;
@@ -105,12 +104,12 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
                     open(tabs.opened[next]);
                   }}>
                   <Icon name={id} size={15} />{tool.name}
+                  {busy(id) && <span className="wwk-dot active" aria-hidden="true" />}
                 </button>
-                <button className="ws-close" aria-label={`Close ${tool.name}`} onClick={() => {
+                <button className="ws-close" aria-label={`Close ${tool.name}`} onClick={() => closeTab(id, () => {
                   const next = tabs.active === id ? tabs.mru[1] : tabs.active;
                   (document.getElementById(`tab-${next}`) ?? home.current)?.focus();
-                  dispatch({ close: id });
-                }}><Icon name="close" size={14} /></button>
+                })}><Icon name="close" size={14} /></button>
               </div>
             );
           })}
@@ -146,9 +145,9 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
             const { Component, name } = panes.get(id)!;
             return (
               <div key={id} role="tabpanel" className="ws-pane" id={`pane-${id}`}
-                aria-labelledby={`tab-${id}`} hidden={id !== tabs.active}>
+                aria-labelledby={`tab-${id}`} hidden={id !== tabs.active} inert={transferring(id)}>
                 <Suspense fallback={<p role="status">Loading {name}…</p>}>
-                  <Component />
+                  <ToolProvider id={id} active={id === tabs.active}><Component /></ToolProvider>
                 </Suspense>
               </div>
             );
