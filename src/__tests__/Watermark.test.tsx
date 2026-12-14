@@ -15,17 +15,19 @@ const change = (name: string, value: string) => fireEvent.change(screen.getByLab
 const preview = vi.fn();
 const apply = vi.fn();
 let pick: string | null;
+let batch: string[];
 let fonts: string[];
 
 beforeEach(() => {
   vi.resetAllMocks();
   pick = "one.jpg";
+  batch = ["two.bmp", "three.png"];
   fonts = ["Arial", "Verdana"];
   preview.mockResolvedValue("preview");
   apply.mockImplementation(async args => args.target);
   calls.mockImplementation(async (command, args) => {
     if (command === "pick_file") return pick;
-    if (command === "pick_watermark_images") return ["two.bmp", "three.png"];
+    if (command === "pick_watermark_images") return batch;
     if (command === "pick_folder") return "C:\\Output";
     if (command === "installed_fonts") return fonts;
     if (command === "inspect_input") return { path: args?.path, kind: "file", hasImages: false };
@@ -77,6 +79,24 @@ describe("Watermark · Watermark Studio", () => {
       job: expect.any(String), target: "C:\\Output\\one-watermarked.png" });
     change("Opacity (%)", "60");
     expect(screen.queryByText("Send to")).toBeNull();
+  });
+
+  it("reserves distinct batch targets across folders, extensions and filename case", async () => {
+    batch = ["C:\\A\\one.png", "C:\\B\\ONE.bmp"];
+    await open();
+    click("Add images");
+    await screen.findByText("ONE.bmp");
+    await screen.findByAltText("Watermark preview");
+    apply.mockResolvedValueOnce("C:\\Output\\one-watermarked (4).png");
+    click("Export PNGs");
+    const outputs = await screen.findByLabelText("Saved output");
+    expect(apply.mock.calls.map(([args]) => args.target)).toEqual([
+      "C:\\Output\\one-watermarked.png",
+      "C:\\Output\\one-watermarked (2).png",
+      "C:\\Output\\ONE-watermarked (3).png",
+    ]);
+    expect(outputs).toHaveValue("C:\\Output\\one-watermarked (4).png");
+    expect(outputs.children).toHaveLength(3);
   });
 
   it("keeps a valid logo on picker cancellation or failure and retires stale export actions", async () => {

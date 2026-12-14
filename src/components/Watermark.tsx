@@ -142,6 +142,16 @@ export function Watermark() {
     if (!folder) return;
     clearOutput();
     const prefix = folder.replace(/[\\/]$/, "") + (folder.includes("\\") ? "\\" : "/");
+    // Reserve case-insensitive names for the whole batch. Native publication
+    // may still choose a different suffix for files already on disk.
+    const counts = new Map<string, number>();
+    const targets = queue.map(({ path }) => {
+      const stem = nameOf(path).replace(/\.[^.]+$/, "");
+      const key = stem.toUpperCase();
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return prefix + stem + "-watermarked" + (count === 1 ? "" : " (" + count + ")") + ".png";
+    });
     const task = new AbortController();
     setController(task);
     const outcomes: Result[] = [];
@@ -155,11 +165,10 @@ export function Watermark() {
           setResults([...outcomes, ...queue.slice(index).map(() => ({ message: "Skipped" }))]);
           return;
         }
-        const target = prefix + nameOf(path).replace(/\.[^.]+$/, "") + "-watermarked.png";
         update(index, { progress: 0 });
         try {
           const saved = await runCreative<string>("apply_watermark", {
-            path, sourceHash: hash, settings: request.settings, target,
+            path, sourceHash: hash, settings: request.settings, target: targets[index],
           }, task.signal, progress => update(index, { progress }));
           update(index, { saved });
         } catch (e) { update(index, { message: task.signal.aborted ? "Canceled" : String(e) }); }
