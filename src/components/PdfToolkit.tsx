@@ -48,16 +48,22 @@ async function renderPage(bytes: Uint8Array, row: Row, downsample: boolean): Pro
 
 function splitPages(selected: Row[], ranges: string) {
   if (!selected.length) return [];
+  if (ranges.length > 4096) return [];
   if (!ranges.trim()) return [selected];
-  const groups: Row[][] = [];
-  for (const range of ranges.split(",")) {
+  const parts = ranges.split(",", 101);
+  if (parts.length > 100) return [];
+  const spans: [number, number][] = [];
+  let total = 0;
+  for (const range of parts) {
     const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(range);
     if (!match) return [];
     const start = Number(match[1]), end = Number(match[2] ?? match[1]);
     if (start < 1 || end < start || end > selected.length) return [];
-    groups.push(selected.slice(start - 1, end));
+    total += end - start + 1;
+    if (total > 2000) return [];
+    spans.push([start - 1, end]);
   }
-  return groups;
+  return spans.map(([start, end]) => selected.slice(start, end));
 }
 
 export function PdfToolkit() {
@@ -220,7 +226,8 @@ export function PdfToolkit() {
         </label>
         <p className="tool-note">Use selected page positions. Each comma starts a new file with a numbered suffix.
           Leave blank for one merged PDF.</p>
-        {!groups.length && <p role="alert">Select pages and use valid ranges within the selection.</p>}
+        {!groups.length && <p role="alert">Select pages and use valid ranges within the selection.
+          Split up to 100 files and 2,000 pages total.</p>}
         <label><input type="checkbox" checked={reduce} onChange={event => {
           change(rows);
           setReduce(event.target.checked);

@@ -1,6 +1,6 @@
 import {
   degrees, JpegEmbedder, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream,
-  type PDFObject, type PDFPage,
+  PDFObjectCopier, PDFPage, PDFPageLeaf, type PDFObject,
 } from "pdf-lib";
 
 export type PageRef = { source: number; page: number; turns: number };
@@ -113,6 +113,42 @@ async function compress(doc: PDFDocument, downsample: boolean) {
   }
 }
 
+function copySelected(source: PDFDocument, output: PDFDocument, indices: number[]) {
+  const selected = indices.map(index => source.getPage(index));
+  const included = new Set<PDFObject>(selected.map(page => page.ref));
+  const restore: (() => void)[] = [];
+  try {
+    // Disable local destinations outside this split. Keep the annotation's
+    // appearance, then restore the source in memory for subsequent splits.
+    for (const page of new Set(selected)) {
+      for (const entry of page.node.Annots()?.asArray() ?? []) {
+        const link = source.context.lookup(entry);
+        if (!(link instanceof PDFDict) || link.lookup(name("Subtype")) !== name("Link")) continue;
+        const action = link.lookup(name("A"));
+        const local = action instanceof PDFDict && action.lookup(name("S")) === name("GoTo");
+        const key = name(local ? "A" : "Dest");
+        const dest = local ? action.lookup(name("D")) : link.lookup(key);
+        if (dest instanceof PDFArray && !included.has(dest.get(0))) {
+          const original = link.get(key)!;
+          link.delete(key);
+          restore.push(() => link.set(key, original));
+        }
+      }
+    }
+    // Start at each indirect reference so a link and its destination resolve
+    // to the same copy. Only deliberate duplicates need another page dictionary.
+    const copier = PDFObjectCopier.for(source.context, output.context);
+    const seen = new Set<PDFPage>();
+    return selected.map(page => {
+      const ref = seen.has(page) ? output.context.register(copier.copy(page.node)) : copier.copy(page.ref);
+      seen.add(page);
+      const node = output.context.lookup(ref);
+      if (!(node instanceof PDFPageLeaf)) throw Error("Invalid PDF page reference.");
+      return PDFPage.of(node, ref, output);
+    });
+  } finally { restore.forEach(reset => reset()); }
+}
+
 export async function writePdf(inputs: Uint8Array[], groups: PageRef[][], downsample: boolean): Promise<Uint8Array[]> {
   if (!groups.length || groups.some(group => !group.length)) throw Error("Select at least one page per output.");
   const sources = await Promise.all(inputs.map(openPdf));
@@ -125,7 +161,7 @@ export async function writePdf(inputs: Uint8Array[], groups: PageRef[][], downsa
     // but receive independent page dictionaries and rotation values.
     for (const [source, doc] of sources.entries()) {
       const positions = group.flatMap((page, index) => page.source === source ? [index] : []);
-      const copied = await output.copyPages(doc, positions.map(i => group[i].page));
+      const copied = copySelected(doc, output, positions.map(i => group[i].page));
       positions.forEach((position, i) => { pages[position] = copied[i]; });
     }
     group.forEach(({ turns }, i) => {
@@ -134,6 +170,12 @@ export async function writePdf(inputs: Uint8Array[], groups: PageRef[][], downsa
       page.setRotation(degrees((page.getRotation().angle + 90 * turns) % 360));
       output.addPage(page);
     });
+    const visible = new Set(pages.map(page => page.ref));
+    for (const [ref, object] of output.context.enumerateIndirectObjects()) {
+      if (object instanceof PDFDict && object.lookup(PDFName.Type) === PDFName.Page && !visible.has(ref)) {
+        throw Error("This selection references an omitted page. Include the linked pages together.");
+      }
+    }
     await compress(output, downsample);
     const bytes = await output.save({ useObjectStreams: true });
     total += bytes.length;

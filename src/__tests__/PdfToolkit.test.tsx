@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { degrees, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
+import { degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import App from "../App";
 import { invoke } from "../invoke";
 import { processPdf, writePdf } from "../components/pdfEdit.worker";
@@ -59,6 +59,38 @@ describe("PdfToolkit · PDF Toolkit", () => {
     } finally { await task.destroy(); }
   });
 
+  it("removes excluded link targets and remaps included ones without hidden page objects", async () => {
+    const pdf = await fixture("AB");
+    const [a, b] = pdf.getPages();
+    const link = { Type: "Annot", Subtype: "Link", P: a.ref, Rect: [0, 0, 25, 25] };
+    a.node.set(PDFName.Annots, pdf.context.obj([
+      { ...link, Dest: [b.ref, "Fit"] },
+      { ...link, A: { S: "GoTo", D: [b.ref, "Fit"] } },
+    ]));
+    const groups = [[first], [{ ...first, page: 1 }, first, { ...first, turns: 1 }]];
+    const outputs = await writePdf([await pdf.save()], groups, false);
+    for (const [index, bytes] of outputs.entries()) {
+      const doc = await PDFDocument.load(bytes);
+      const pageRefs = doc.context.enumerateIndirectObjects()
+        .filter(([, object]) => object instanceof PDFDict && object.lookup(PDFName.Type) === PDFName.Page)
+        .map(([ref]) => ref);
+      expect(pageRefs).toHaveLength(groups[index].length);
+      expect(new Set(pageRefs)).toEqual(new Set(doc.getPages().map(page => page.ref)));
+      const links = doc.getPage(index).node.Annots()!;
+      const dest = links.lookup(0, PDFDict).lookupMaybe(PDFName.of("Dest"), PDFArray);
+      const action = links.lookup(1, PDFDict).lookupMaybe(PDFName.of("A"), PDFDict);
+      if (!index) {
+        expect(dest).toBeUndefined();
+        expect(action).toBeUndefined();
+      } else {
+        expect(dest!.get(0)).toBe(doc.getPage(0).ref);
+        expect(action!.lookup(PDFName.of("D"), PDFArray).get(0)).toBe(doc.getPage(0).ref);
+      }
+    }
+    a.node.set(PDFName.of("UnusualReference"), b.ref);
+    await expect(writePdf([await pdf.save()], [[first]], false)).rejects.toThrow(/omitted page/i);
+  });
+
   it("only reduces the embedded RGB image with explicit consent", async () => {
     const pdf = await fixture("A");
     const data = Uint8Array.from({ length: 1024 * 512 * 3 }, (_, i) => (i * i >> 7) % 251);
@@ -91,7 +123,7 @@ describe("PdfToolkit · PDF Toolkit", () => {
     }
   });
 
-  async function open() {
+  async function open(labels = "AB") {
     vi.clearAllMocks();
     vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AA==");
     vi.stubGlobal("Worker", class {
@@ -102,7 +134,7 @@ describe("PdfToolkit · PDF Toolkit", () => {
       }
       terminate() {}
     });
-    const bytes = await (await fixture("AB")).save();
+    const bytes = await (await fixture(labels)).save();
     function mock(path: string | null, target: string | null = "out.pdf", fail = "") {
       vi.mocked(invoke).mockImplementation(async command => {
         if (command === fail) throw Error("Read failed");
@@ -151,6 +183,22 @@ describe("PdfToolkit · PDF Toolkit", () => {
     click("Keep editing");
     expect(screen.getByLabelText("Include page 1")).not.toBeChecked();
     expect(screen.getByLabelText(/Downsample/)).toBeChecked();
+  });
+
+  it("bounds the number of split files and the total requested page references", async () => {
+    await open("A".repeat(21));
+    const ranges = screen.getByLabelText("Split ranges");
+    const change = (count: number, part: string) =>
+      fireEvent.change(ranges, { target: { value: Array(count).fill(part).join(",") } });
+    const save = screen.getByRole("button", { name: "Export PDF" });
+    change(101, "1");
+    expect(save).toBeDisabled();
+    change(100, "1-20");
+    expect(save).toBeEnabled();
+    change(96, "1-21");
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/2,000/);
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "publish_document")).toBe(false);
   });
 
   it("uses the edited selection for split ranges and publishes each part", async () => {
