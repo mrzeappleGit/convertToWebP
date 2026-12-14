@@ -611,27 +611,39 @@ fn decode(data: &[u8]) -> Result<DynamicImage> {
 }
 
 fn clean(path: &Path, target: &Path, allow_reencode: bool) -> Result<CleanReport> {
-    let (stage, retained, removed) = clean_stage(path, target, allow_reencode)?;
-    Ok(CleanReport {
-        path: publish(stage, target)?,
-        retained,
-        removed,
-    })
+    match clean_stage(path, target, allow_reencode)? {
+        CleanStage::Verified(stage, retained, removed) => Ok(CleanReport {
+            path: publish(stage, target)?,
+            retained,
+            removed,
+        }),
+        CleanStage::Skipped(reason) => Err(reason),
+    }
 }
 
-pub(crate) fn clean_stage(
-    path: &Path,
-    target: &Path,
-    allow_reencode: bool,
-) -> Result<(NamedTempFile, Vec<String>, Vec<String>)> {
+pub(crate) enum CleanStage {
+    Verified(NamedTempFile, Vec<String>, Vec<String>),
+    Skipped(String),
+}
+
+pub(crate) fn clean_stage(path: &Path, target: &Path, allow_reencode: bool) -> Result<CleanStage> {
     let data = read_bytes(path, DOCUMENT_LIMIT)?;
-    let mut before = scan(&data)?;
+    // An unsupported source is a per-file skip. I/O errors and failed
+    // reinspection of a staged copy remain errors and never publish.
+    let mut before = match scan(&data) {
+        Ok(scan) => scan,
+        Err(reason) => return Ok(CleanStage::Skipped(reason)),
+    };
     if before.report.extension.is_none() {
-        return Err("Only JPEG, PNG and WebP copies can be cleaned.".into());
+        return Ok(CleanStage::Skipped(
+            "Only JPEG, PNG and WebP copies can be cleaned.".into(),
+        ));
     }
     let format = image::guess_format(&data).map_err(|_| INVALID)?;
     if ImageFormat::from_path(target).ok() != Some(format) {
-        return Err("Keep the original image format.".into());
+        return Ok(CleanStage::Skipped(
+            "Keep the original image format.".into(),
+        ));
     }
     let mut displayed = decode(&data)?;
     let orientation = before.report.orientation;
@@ -664,6 +676,11 @@ pub(crate) fn clean_stage(
             before.removed.push(tag.into());
         }
     }
+    if !allow_reencode && orientation != 1 && after.report.orientation != orientation {
+        return Ok(CleanStage::Skipped(
+            "Cannot preserve orientation without re-encoding. No copy was saved.".into(),
+        ));
+    }
     if staged != before.bytes
         || staged != after.bytes
         || !after.removed.is_empty()
@@ -676,7 +693,7 @@ pub(crate) fn clean_stage(
     if checked != displayed {
         return Err(VERIFY.into());
     }
-    Ok((stage, after.retained, before.removed))
+    Ok(CleanStage::Verified(stage, after.retained, before.removed))
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ export type JobContext = {
   checkpoint(): Promise<void>;
   shared?: Map<string, SharedStep>;
   skip?(): void;
+  report?(note: string): void;
 };
 export type JobSpec = {
   label: string; path: string; dependencies?: string[]; target: string;
@@ -35,7 +36,7 @@ type Observer = {
 type State = "Pending" | "Running" | "Canceling" | "Canceled" | "Failed" | "Completed" | "Skipped";
 type Entry = Pick<JobSpec, "path" | "target" | "branch" | "tool" | "editorOnly"> & {
   id: string; paths: string[]; progress: number; state: State; output?: string; error?: string;
-  spec?: JobSpec; retried?: boolean; stop?: AbortController;
+  spec?: JobSpec; retried?: boolean; stop?: AbortController; note?: string;
 };
 type Lineage = { capture?: Promise<void> };
 type Run = { id: string; lineage: Lineage; label: string; jobs: Entry[] };
@@ -253,7 +254,7 @@ async function perform(item: Work, entry: Entry, index: number) {
     signal.throwIfAborted();
     let skipped = false;
     const value = await spec.execute({ job, path, target, signal, progress, shared: item.shared, skip: () => { skipped = true; },
-      checkpoint: () => checkpoint(signal, item.run.lineage) },
+      report: note => { entry.note = note; }, checkpoint: () => checkpoint(signal, item.run.lineage) },
       structuredClone(spec.settings));
     entry.output = spec.output?.(value);
     outcome = skipped ? { skipped } : { value };

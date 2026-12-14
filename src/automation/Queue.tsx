@@ -48,6 +48,7 @@ export function Queue() {
           </div>
           <div className="tool-note">{job.paths.join(" + ")}{job.target && !job.output && job.state !== "Skipped" && " → " + job.target}</div>
           {job.error && <div>{job.error}</div>}
+          {job.note && <div className="tool-note">{job.note}</div>}
           {job.output && (job.tool ? <SendTo source={job.tool} paths={[job.output]} /> : <div>{job.output}</div>)}
         </div>)}
       </section>;

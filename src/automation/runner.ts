@@ -15,13 +15,13 @@ type Operation = { kind: string } & Options;
 type Resources = { brands: BrandSnapshot[]; fonts: { name: string; hash: string }[] };
 type Compiled = { operation: Operation; resources: Resources };
 type Plan = Resources & { steps: Operation[]; route: Route; target?: Target; sources: SourceStamp[] };
-type Cached = { job: string; facts?: FileFacts; svg?: string };
-type StepResult = { facts?: FileFacts; output?: string; retained?: string[]; removed?: string[] };
+type Cached = { job: string; facts?: FileFacts; svg?: string; note?: string } | { skipped: string };
+type StepResult = { facts?: FileFacts; output?: string; retained?: string[]; removed?: string[]; skipped?: string };
 type PreviewItem = { path: string; branch: string; target: string; skipped: boolean; estimate?: string };
 export type RunPreview = { graph: Graph; items: PreviewItem[]; brands: BrandSnapshot[] };
 const previews = new WeakMap<RunPreview, { current(): boolean; specs: JobSpec[] }>();
 
-async function compile(node: NodeSpec, resources: Resources): Promise<Operation> {
+async function compile(node: NodeSpec, resources: Resources, kits: Map<string, BrandSnapshot>): Promise<Operation> {
   const { kind } = node;
   switch (node.kind) {
     case "condition": return { kind, fact: node.settings.fact };
@@ -42,7 +42,8 @@ async function compile(node: NodeSpec, resources: Resources): Promise<Operation>
     }
     case "watermark": {
       const { kitId, useLogo, text, font, color, marginX, marginY, anchor, scale, opacity } = node.settings;
-      const kit = kitId ? await resolveKit(kitId) : undefined;
+      if (kitId && !kits.has(kitId)) kits.set(kitId, await resolveKit(kitId));
+      const kit = kits.get(kitId);
       if (kit) resources.brands.push(kit);
       if (useLogo && !kit?.logo) throw Error("Choose a brand kit with a logo.");
       const face = useLogo ? undefined : await readFont(font);
@@ -83,6 +84,7 @@ const key = (path: string, node: NodeSpec) => node.id + ":" + path;
 const execute: JobSpec["execute"] = async (ctx, settings) => {
   const { steps, route, target, brands, fonts, sources } = settings as Plan;
   let restore: string | undefined, svg: string | undefined;
+  let note: string | undefined;
   let checked = false;
   // A cached fork was reached via its unique upstream route. Resume there
   // (including testing its port), without re-running any earlier operations.
@@ -93,10 +95,16 @@ const execute: JobSpec["execute"] = async (ctx, settings) => {
     const node = route.nodes[index + 1];
     const shared = ctx.shared?.get(key(ctx.path, node));
     const cached = shared?.value as Cached | undefined;
+    if (cached && "skipped" in cached) {
+      ctx.report?.(cached.skipped);
+      ctx.skip?.();
+      return;
+    }
     let facts = cached?.facts;
     if (cached) {
       restore = cached.job;
       svg = cached.svg;
+      note = cached.note;
     } else {
       if (step.kind === "skip") { ctx.skip?.(); return; }
       if (!checked) {
@@ -117,13 +125,26 @@ const execute: JobSpec["execute"] = async (ctx, settings) => {
       try {
         const result = await runCreative<StepResult>("workflow_step", args, ctx.signal,
           value => ctx.progress((index + value) / steps.length), ctx.job);
+        if (step.kind === "metadata") {
+          if (result?.skipped) {
+            if (shared) shared.value = { skipped: result.skipped } satisfies Cached;
+            ctx.report?.(result.skipped);
+            ctx.skip?.();
+            return;
+          }
+          if (!Array.isArray(result?.retained) || !result.retained.length || !Array.isArray(result.removed))
+            throw Error("Missing metadata verification report. No copy was saved.");
+          note = "Metadata step · Retained " + result.retained.join(", ") +
+            " · Removed " + (result.removed.join(", ") || "none");
+        }
         if (step.kind === "export") {
           if (!result?.output) throw Error("No workflow output was published.");
+          if (note) ctx.report?.(note);
           return result.output;
         }
         restore = undefined;
         facts = result?.facts;
-        if (shared && share) shared.value = { job: share, facts, svg } satisfies Cached;
+        if (shared && share) shared.value = { job: share, facts, svg, note } satisfies Cached;
       } catch (error) {
         if (share && shared?.release) {
           await shared.release();
@@ -145,7 +166,10 @@ const output = (result: unknown) => typeof result === "string" ? result : undefi
 
 // Extensions are predictable even after a transformation.
 function possible(route: Route, path: string) {
-  let type = path.split(".").at(-1)!.toLowerCase();
+  const name = path.split(/[\\/]/).at(-1)!;
+  const dot = name.lastIndexOf(".");
+  // A dotfile without another dot has no extension, just like Path::extension.
+  let type = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : ".";
   for (const node of route.nodes) {
     switch (node.kind) {
       case "condition":
@@ -178,6 +202,7 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
   if (!files.length) throw Error("Choose input files or a folder.");
   if (files.length > pendingLimit) throw Error("Split the batch into selections of up to 500 files.");
   const compiled = new Map<string, Compiled>();
+  const kits = new Map<string, BrandSnapshot>();
   const facts = new Map<string, FileFacts>();
   let pinned: SourceStamp[] | undefined;
   const branches = [];
@@ -219,7 +244,7 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
       let entry = compiled.get(node.id);
       if (!entry) {
         const assets: Resources = { brands: [], fonts: [] };
-        entry = { operation: await compile(node, assets), resources: assets };
+        entry = { operation: await compile(node, assets, kits), resources: assets };
         compiled.set(node.id, entry);
       }
       steps.push(entry.operation);
@@ -228,8 +253,13 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
     }
     branches.push({ route, inputs, steps, resources, estimate: estimates.join(", ") });
   }
-  const brands = [...compiled.values()].flatMap(entry => entry.resources.brands);
-  const unique = [...new Set([...files, ...brands.flatMap(kit => kit.logo ? [kit.logo.path] : [])])];
+  const brands = [...kits.values()];
+  // A type-only Skip needs no access to the file, even for a locked or
+  // unsupported item in a mixed folder. Pin every potential worker input.
+  const active = new Set(branches.flatMap(({ route, inputs, estimate }) =>
+    route.nodes.at(-1)!.kind === "skip" && !estimate ? [] : inputs));
+  const sources = pinned ? files : files.filter(path => active.has(path));
+  const unique = [...new Set([...sources, ...brands.flatMap(kit => kit.logo ? [kit.logo.path] : [])])];
   const stamps = pinned ? [...pinned, ...await approve(unique.slice(files.length))] : await approve(unique);
   const specs: JobSpec[] = [];
   const items: PreviewItem[] = [];

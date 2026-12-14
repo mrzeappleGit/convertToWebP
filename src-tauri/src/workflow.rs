@@ -41,46 +41,48 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+fn folder_files(dir: &Path, include_unsupported: bool) -> Result<Vec<PathBuf>> {
+    if !dir.is_absolute() {
+        return Err("Choose a local folder.".into());
+    }
+    let mut items = Vec::new();
+    for entry in fs::read_dir(dir).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        if entry.file_type().map_err(error)?.is_file()
+            && (include_unsupported || supported(&extension(&entry.path())))
+        {
+            items.push(entry.path());
+            if items.len() > 500 {
+                return Err("Split this folder into selections of up to 500 files.".into());
+            }
+        }
+    }
+    items.sort();
+    if items.is_empty() {
+        return Err("No matching files in this folder.".into());
+    }
+    Ok(items)
+}
+
 #[tauri::command]
 pub(crate) async fn workflow_files(
     app: AppHandle,
     folder: Option<PathBuf>,
+    include_unsupported: Option<bool>,
 ) -> Result<Vec<PathBuf>> {
     use tauri_plugin_dialog::DialogExt;
+    let all = include_unsupported.unwrap_or(false);
     if let Some(dir) = folder {
-        return spawn_blocking(move || {
-            if !dir.is_absolute() {
-                return Err("Choose a local folder.".into());
-            }
-            let mut items = Vec::new();
-            for entry in fs::read_dir(dir).map_err(error)? {
-                let entry = entry.map_err(error)?;
-                if !entry.file_type().map_err(error)?.is_file() {
-                    continue;
-                }
-                let ext = extension(&entry.path());
-                if supported(&ext) {
-                    items.push(entry.path());
-                    if items.len() > 500 {
-                        return Err("Split this folder into selections of up to 500 files.".into());
-                    }
-                }
-            }
-            items.sort();
-            if items.is_empty() {
-                return Err("No supported images, SVGs, video or audio in this folder.".into());
-            }
-            Ok(items)
-        })
-        .await
-        .map_err(error)?;
+        return spawn_blocking(move || folder_files(&dir, all))
+            .await
+            .map_err(error)?;
     }
     let types = [PHOTOS, &["svg"], VIDEO, AUDIO].concat();
-    Ok(app
-        .dialog()
-        .file()
-        .set_title("Choose workflow files")
-        .add_filter("Images, SVG, video and audio", &types)
+    let mut picker = app.dialog().file().set_title("Choose workflow files");
+    if !all {
+        picker = picker.add_filter("Images, SVG, video and audio", &types);
+    }
+    Ok(picker
         .blocking_pick_files()
         .unwrap_or_default()
         .into_iter()
@@ -684,6 +686,7 @@ pub(crate) async fn workflow_facts(
 pub(crate) struct ResultInfo {
     facts: Option<Facts>,
     output: Option<String>,
+    skipped: Option<String>,
     retained: Vec<String>,
     removed: Vec<String>,
 }
@@ -896,14 +899,22 @@ impl Stage {
                 return Ok(info);
             }
             Step::Metadata { allow_reencode } => {
-                let (file, retained, removed) = metadata::clean_stage(
+                match metadata::clean_stage(
                     path,
                     &std::env::temp_dir().join(&name),
                     *allow_reencode,
-                )?;
-                info.retained = retained;
-                info.removed = removed;
-                file
+                )? {
+                    metadata::CleanStage::Verified(file, retained, removed) => {
+                        info.retained = retained;
+                        info.removed = removed;
+                        file
+                    }
+                    metadata::CleanStage::Skipped(reason) => {
+                        job.check_sources()?;
+                        info.skipped = Some(reason);
+                        return Ok(info);
+                    }
+                }
             }
             Step::Svgopt {
                 remove_metadata, ..
@@ -1047,6 +1058,51 @@ pub(crate) async fn workflow_step(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workflow_privacy_includes_explicit_skips_and_reports_only_verified_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let plain = folder.join("a.png");
+        let disguised = folder.join("b.jpg");
+        let notes = folder.join("notes.txt");
+        image::RgbImage::new(16, 9).save(&plain).unwrap();
+        fs::copy(&plain, &disguised).unwrap();
+        fs::write(&notes, "notes").unwrap();
+        fs::create_dir(folder.join("ignore")).unwrap();
+        assert_eq!(
+            folder_files(folder, false).unwrap(),
+            [plain.clone(), disguised.clone()]
+        );
+        assert_eq!(
+            folder_files(folder, true).unwrap(),
+            [plain.clone(), disguised.clone(), notes]
+        );
+        let steps: Vec<Step> = serde_json::from_value(json!([
+            {"kind":"condition","fact":"type"},
+            {"kind":"metadata","allowReencode":false},
+            {"kind":"export","folder":folder,"name":"Clean"}
+        ]))
+        .unwrap();
+        let targets = targets(&[plain.clone(), disguised.clone()], &steps).unwrap();
+        let job = Job::test("workflow-privacy");
+        let mut stage = Stage::new(&plain).unwrap();
+        stage.apply(&steps[0], &targets[0], None, &job).unwrap();
+        let info = stage.apply(&steps[1], &targets[0], None, &job).unwrap();
+        assert!(info.skipped.is_none());
+        assert!(info.retained.iter().any(|v| v.contains("16 × 9")));
+        stage.apply(&steps[2], &targets[0], None, &job).unwrap();
+        assert_eq!(
+            image::image_dimensions(&targets[0].target).unwrap(),
+            (16, 9)
+        );
+        let mut other = Stage::new(&disguised).unwrap();
+        let info = other.apply(&steps[1], &targets[1], None, &job).unwrap();
+        assert!(info.skipped.is_some());
+        assert!(info.retained.is_empty());
+        assert!(!targets[1].target.exists());
+        assert_eq!(fs::read(&plain).unwrap(), fs::read(&disguised).unwrap());
+    }
 
     #[test]
     fn workflow_current_facts_shared_stage_and_reserved_targets() {
