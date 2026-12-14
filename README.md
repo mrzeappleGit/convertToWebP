@@ -13,11 +13,11 @@ Grab the latest release from [Releases](https://github.com/mrzeappleGit/convertT
 
 | Platform | Format |
 |---|---|
-| **Windows** | `.exe` (portable) |
+| **Windows** | `CipherLoom-windows.zip` (portable, includes FFmpeg) |
 | **macOS** | `.dmg` |
 | **Linux** | `.AppImage`, `.deb`, or `.rpm` |
 
-macOS builds bundle FFmpeg. On Windows, keep the `resources` folder beside the executable. CipherLoom also checks for `ffmpeg.exe` beside the executable and on your `PATH`. Linux packages declare `ffmpeg` as a system dependency.
+On Windows, extract the entire ZIP and open `CipherLoom.exe`. Keep the `resources` folder beside it. The standalone executable and its signature are also published for the updater. CipherLoom checks for `ffmpeg.exe` beside the executable and on your `PATH` if the bundled copy is missing. macOS builds bundle FFmpeg. Linux packages declare `ffmpeg` as a system dependency.
 
 ## Getting around
 
@@ -442,7 +442,7 @@ Losing the private key means installed copies can't auto-update to anything sign
 
 Update the offline highlights and tool list in `src/workspace/WhatsNew.tsx` for the new release. The popup uses the package version to decide when to appear.
 
-Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then merge to `master`. When every build passes and no `v<version>` release exists yet, CI publishes `CipherLoom v<version>` with `CipherLoom.exe`, `CipherLoom.exe.sig`, `CipherLoom-linux.zip` and `CipherLoom-macos.zip`, plus auto-generated notes (edit them on GitHub afterwards). It refuses to publish if the three versions disagree or the Windows signature is missing.
+Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` and refresh both lockfiles. Add release notes in `docs/releases/v<version>.md` or let GitHub generate them. Merge to `master` after checks pass. When every build passes and no `v<version>` release exists yet, CI publishes the Windows, Linux and macOS ZIPs alongside `CipherLoom.exe` and `CipherLoom.exe.sig`. It refuses to publish if the three versions disagree or the Windows signature is missing.
 
 ## Project Structure
 

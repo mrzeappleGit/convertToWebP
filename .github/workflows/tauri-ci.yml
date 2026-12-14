@@ -32,6 +32,10 @@ jobs:
             bundle-path: |
               src-tauri/target/release/CipherLoom.exe
               src-tauri/target/release/CipherLoom.exe.sig
+              src-tauri/target/release/resources/ffmpeg.exe
+              src-tauri/target/release/resources/cjpegli.exe
+              src-tauri/target/release/resources/FFmpeg-LICENSE.txt
+              src-tauri/target/release/resources/FFmpeg-README.txt
           - platform: ubuntu-22.04
             artifact: CipherLoom-linux
             bundle-path: |
@@ -68,6 +72,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            cmake libclang-dev \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
@@ -129,6 +134,10 @@ jobs:
           echo "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba  ffmpeg.zip" | sha256sum -c -
           # Git Bash on windows-latest no longer ships unzip; Windows' own bsdtar reads zip
           "$SYSTEMROOT/System32/tar.exe" -xf ffmpeg.zip -C resources --strip-components=2 "*/bin/ffmpeg.exe"
+          "$SYSTEMROOT/System32/tar.exe" -xOf ffmpeg.zip "*/LICENSE" > resources/FFmpeg-LICENSE.txt
+          "$SYSTEMROOT/System32/tar.exe" -xOf ffmpeg.zip "*/README.txt" > resources/FFmpeg-README.txt
+          test -s resources/FFmpeg-LICENSE.txt
+          test -s resources/FFmpeg-README.txt
 
       - run: npm ci
 
@@ -150,8 +159,14 @@ jobs:
       - name: Build (Windows)
         if: matrix.platform == 'windows-latest'
         run: |
+          $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
           npm run tauri build -- --no-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           mv src-tauri/target/release/app.exe src-tauri/target/release/CipherLoom.exe
+          Copy-Item resources/FFmpeg-*.txt src-tauri/target/release/resources/
+          foreach ($file in 'ffmpeg.exe', 'cjpegli.exe') {
+            if (!(Test-Path "src-tauri/target/release/resources/$file" -PathType Leaf)) { throw "Missing $file" }
+          }
 
       # Writes CipherLoom.exe.sig; the in-app updater refuses to install a release without it
       - name: Sign update (Windows)
@@ -209,7 +224,12 @@ jobs:
           win=artifacts/CipherLoom-windows
           # Without the .sig, the in-app updater can't auto-install this release
           [ -f "$win/CipherLoom.exe.sig" ] || { echo "::error::CipherLoom.exe.sig missing; is TAURI_SIGNING_PRIVATE_KEY set?"; exit 1; }
+          (cd "$win" && zip -q -MM ../../CipherLoom-windows.zip CipherLoom.exe resources/ffmpeg.exe resources/cjpegli.exe resources/FFmpeg-LICENSE.txt resources/FFmpeg-README.txt)
           (cd artifacts/CipherLoom-linux && zip -qr ../../CipherLoom-linux.zip .)
           (cd artifacts/CipherLoom-macos && zip -qr ../../CipherLoom-macos.zip .)
-          gh release create "$tag" --title "CipherLoom $tag" --target "$GITHUB_SHA" --generate-notes \
-            "$win/CipherLoom.exe" "$win/CipherLoom.exe.sig" CipherLoom-linux.zip CipherLoom-macos.zip
+          notes=(--generate-notes)
+          if [ -s "docs/releases/$tag.md" ]; then
+            notes=(--notes-file "docs/releases/$tag.md")
+          fi
+          gh release create "$tag" --title "CipherLoom $tag" --target "$GITHUB_SHA" "${notes[@]}" \
+            "$win/CipherLoom.exe" "$win/CipherLoom.exe.sig" CipherLoom-windows.zip CipherLoom-linux.zip CipherLoom-macos.zip
