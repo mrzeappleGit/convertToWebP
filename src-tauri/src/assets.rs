@@ -30,22 +30,45 @@ fn first(mut frames: image::Frames<'_>) -> Result<RgbaImage, Failure> {
     Ok(frames.next().ok_or("No image frames.")??.into_buffer())
 }
 
-fn read_art(path: &Path) -> Result<(RgbaImage, bool), Failure> {
-    let reader = ImageReader::new(BufReader::new(fs::File::open(path)?)).with_guessed_format()?;
-    decode_art(reader)
+fn validate_frames(mut frames: image::Frames<'_>) -> Result<(RgbaImage, bool), Failure> {
+    let art = frames.next().ok_or("No image frames.")??.into_buffer();
+    let mut animated = false;
+    for frame in frames {
+        frame?;
+        animated = true;
+    }
+    Ok((art, animated))
 }
 
-fn decode_art(reader: ImageReader<impl BufRead + Seek>) -> Result<(RgbaImage, bool), Failure> {
+fn read_art(path: &Path) -> Result<(RgbaImage, bool), Failure> {
+    let reader = ImageReader::new(BufReader::new(fs::File::open(path)?)).with_guessed_format()?;
+    decode_art(reader, false)
+}
+
+fn decode_art(
+    reader: ImageReader<impl BufRead + Seek>,
+    validate_animation: bool,
+) -> Result<(RgbaImage, bool), Failure> {
+    let animated_frame = |frames| {
+        if validate_animation {
+            validate_frames(frames)
+        } else {
+            Ok((first(frames)?, true))
+        }
+    };
     match reader.format() {
         Some(ImageFormat::Gif) => {
             let mut frames = GifDecoder::new(reader.into_inner())?.into_frames();
+            if validate_animation {
+                return validate_frames(frames);
+            }
             let art = frames.next().ok_or("No GIF frames.")??.into_buffer();
             Ok((art, frames.next().is_some()))
         }
         Some(ImageFormat::WebP) => {
             let decoder = WebPDecoder::new(reader.into_inner())?;
             if decoder.has_animation() {
-                return Ok((first(decoder.into_frames())?, true));
+                return animated_frame(decoder.into_frames());
             }
             Ok((
                 image::DynamicImage::from_decoder(decoder)?.into_rgba8(),
@@ -55,7 +78,7 @@ fn decode_art(reader: ImageReader<impl BufRead + Seek>) -> Result<(RgbaImage, bo
         Some(ImageFormat::Png) => {
             let decoder = PngDecoder::new(reader.into_inner())?;
             if decoder.is_apng()? {
-                return Ok((first(decoder.apng()?.into_frames())?, true));
+                return animated_frame(decoder.apng()?.into_frames());
             }
             Ok((
                 image::DynamicImage::from_decoder(decoder)?.into_rgba8(),
@@ -204,7 +227,7 @@ fn validate_raster<'a>(
 
 fn raster_preview(bytes: &[u8], expected: Option<&str>) -> Result<Raster, Failure> {
     let (reader, mime, extension) = validate_raster(bytes, expected)?;
-    let (art, animated) = decode_art(reader)?;
+    let (art, animated) = decode_art(reader, true)?;
     Ok(Raster {
         mime,
         extension,
@@ -215,6 +238,13 @@ fn raster_preview(bytes: &[u8], expected: Option<&str>) -> Result<Raster, Failur
 
 fn encode_raster_file(path: &Path) -> Result<Raster, Failure> {
     raster_preview(&read_raster_bytes(path)?, None)
+}
+
+fn check_raster_file(path: &Path) -> Result<(), Failure> {
+    let bytes = read_raster_bytes(path)?;
+    let (reader, _, _) = validate_raster(&bytes, None)?;
+    decode_art(reader, true)?;
+    Ok(())
 }
 
 fn decode_raster_data(data: &str) -> Result<Raster, Failure> {
@@ -229,10 +259,19 @@ fn write_raster(data: &str, path: &Path) -> Result<String, Failure> {
     if extension.and_then(ImageFormat::from_extension) != reader.format() {
         return Err(format!("Use a .{canonical_extension} filename for this image.").into());
     }
-    decode_art(reader)?;
+    decode_art(reader, true)?;
     let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Choose a destination.")?)?;
     file.write_all(&bytes)?;
     Ok(crate::exports::publish(file, path)?)
+}
+
+#[tauri::command]
+pub async fn validate_raster_file(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        check_raster_file(Path::new(&path)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -584,6 +623,75 @@ mod tests {
             decode_raster_data(&data).err().unwrap().to_string(),
             RASTER_SIZE_ERROR
         );
+    }
+
+    #[test]
+    fn raster_rejects_a_corrupt_later_gif_frame() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut bytes);
+            for color in [Rgba([255, 0, 0, 255]), Rgba([0, 0, 255, 255])] {
+                encoder
+                    .encode_frame(Frame::new(RgbaImage::from_pixel(8, 4, color)))
+                    .unwrap();
+            }
+        }
+        let descriptor = [0x2c, 0, 0, 0, 0, 8, 0, 4, 0];
+        let second = bytes
+            .windows(descriptor.len())
+            .rposition(|part| part == descriptor)
+            .unwrap();
+        bytes.truncate(second + descriptor.len() + 2);
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("decoded.gif");
+        fs::write(&target, &bytes).unwrap();
+        assert!(read_art(&target).is_ok());
+        assert!(check_raster_file(&target).is_err());
+        let data = STANDARD.encode(&bytes);
+        assert!(decode_raster_data(&data).is_err());
+        assert!(encode_raster_file(&target).is_err());
+        assert!(write_raster(&data, &target).is_err());
+        assert_eq!(fs::read(&target).unwrap(), bytes);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn raster_validates_all_webp_and_apng_frames() {
+        // Two-frame, 8x4 red/blue animations encoded with FFmpeg.
+        let webp = concat!(
+            "UklGRoQAAABXRUJQVlA4WAoAAAACAAAABwAAAwAAQU5JTQYAAAD/////AABBTk1GKAAAAAAAAAAAAAcAAAMAAGQAAAJW",
+            "UDhMDwAAAC8HwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAcAAAMAAGQAAABWUDhMDwAAAC8HwAAABxDR//4HIqL/AQA="
+        );
+        let apng = concat!(
+            "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACXBIWXMAAAAAAAAAAQCEeRdzAAAACGFjVEwAAAACAAAAA",
+            "PONk3AAAAAaZmNUTAAAAAAAAAAIAAAABAAAAAAAAAAAAAEACgAAt7sThgAAABVJREFUeJxj/M/AAES4AQs+SeooAAAGLA",
+            "IMWLjgZwAAABpmY1RMAAAAAQAAAAgAAAAEAAAAAAAAAAAAAQAKAAAsyPlSAAAAGWZkQVQAAAACeJxjZGD4/58BD2DBJ0k",
+            "dBQAELgIM9OB3fAAAAABJRU5ErkJggg=="
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        for (data, extension, marker, header_size) in
+            [(webp, "webp", b"VP8L", 8), (apng, "png", b"fdAT", 8)]
+        {
+            let mut bytes = STANDARD.decode(data).unwrap();
+            let valid = decode_raster_data(data).unwrap();
+            let preview = STANDARD
+                .decode(valid.preview.split_once(',').unwrap().1)
+                .unwrap();
+            let preview = image::load_from_memory(&preview).unwrap().into_rgba8();
+            assert_eq!(preview.get_pixel(0, 0), &Rgba([255, 0, 0, 255]));
+            let second_chunk = bytes
+                .windows(marker.len())
+                .rposition(|part| part == marker)
+                .unwrap();
+            bytes[second_chunk + header_size] ^= 0xff;
+            let path = tmp.path().join(format!("corrupt.{extension}"));
+            fs::write(&path, &bytes).unwrap();
+            assert!(read_art(&path).is_ok(), "{extension} first frame");
+            assert!(check_raster_file(&path).is_err(), "{extension} handoff");
+            let invalid = STANDARD.encode(bytes);
+            assert!(decode_raster_data(&invalid).is_err(), "{extension} decode");
+            assert!(write_raster(&invalid, &path).is_err(), "{extension} save");
+        }
     }
 
     #[test]

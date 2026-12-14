@@ -42,7 +42,7 @@ export function Base64() {
   const [mode, setMode] = useState<Mode>("Encode");
   const [kind, setKind] = useState<Kind>("Text");
   const [drafts, setDrafts] = useState<Partial<Record<DraftKey, Draft>>>({});
-  const [source, setSource] = useState<{ path: string; raster: Raster }>();
+  const [source, setSource] = useState<string>();
   const [dataUrl, setDataUrl] = useState(false);
   const [result, setResult] = useState<Result>();
   const [saved, setSaved] = useState<string>();
@@ -85,13 +85,13 @@ export function Base64() {
     const current = revision.current;
     clearActions();
     try {
-      const raster = await track(invoke<Raster>("encode_raster", { path }));
+      await track(invoke<void>("validate_raster_file", { path }));
       if (revision.current !== current) throw Error("The draft changed while the image was opening.");
       invalidate();
       setDrafts({});
       setMode("Encode");
       setKind("Image");
-      setSource({ path, raster });
+      setSource(path);
     } catch (error) {
       if (revision.current === current) setResult(undefined);
       throw error;
@@ -102,7 +102,8 @@ export function Base64() {
     const current = invalidate();
     try {
       if (fileInput && source) {
-        setResult({ raster: source.raster });
+        const raster = await track(invoke<Raster>("encode_raster", { path: source }));
+        if (revision.current === current) setResult({ raster });
       } else if (kind === "Image") {
         const raster = await track(invoke<Raster>("decode_raster", { data: draft.value }));
         if (revision.current === current) setResult({ raster });
@@ -178,7 +179,7 @@ export function Base64() {
               onClick={() => void select(() => pickFile("Open an image", "Images", images), "file", invalidate)}>
               Open image
             </button>
-            {source && <span className="tool-note" title={source.path}>{source.path.split(/[\\/]/).pop()}</span>}
+            {source && <span className="tool-note" title={source}>{source.split(/[\\/]/).pop()}</span>}
           </div>
         ) : (
           <label>

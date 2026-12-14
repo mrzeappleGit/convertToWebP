@@ -101,10 +101,13 @@ it("offers raw and data URL copies with full bytes after opening an image", asyn
   click("Image");
   click("Open image");
   await screen.findByText("source.png");
-  expect(invoke).toHaveBeenCalledWith("encode_raster", { path });
+  expect(invoke).toHaveBeenCalledWith("validate_raster_file", { path });
+  expect(invoke).not.toHaveBeenCalledWith("encode_raster", expect.anything());
+  expect(screen.queryByRole("img", { name: "Image preview" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Base64 result" })).toBeNull();
   click("Convert");
-  expect(screen.getByRole("textbox", { name: "Base64 result" })).toHaveValue(source.encoded.slice(0, 8192));
+  expect(await screen.findByRole("textbox", { name: "Base64 result" })).toHaveValue(source.encoded.slice(0, 8192));
+  expect(invoke).toHaveBeenCalledWith("encode_raster", { path });
   click("Copy result");
   await screen.findByText("Copied");
   expect(writeText).toHaveBeenLastCalledWith(source.encoded);
