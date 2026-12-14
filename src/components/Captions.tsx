@@ -1,4 +1,6 @@
 import { Presets } from "../automation/Presets";
+import { BrandChoice } from "../automation/BrandKits";
+import { checkBrand, type BrandFont, type BrandSnapshot } from "../automation/brand";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "../invoke";
@@ -17,7 +19,7 @@ const languages = { en: "English", es: "Spanish", fr: "French", de: "German", it
   ar: "Arabic", hi: "Hindi", tr: "Turkish", vi: "Vietnamese", id: "Indonesian", sv: "Swedish" };
 const pageSize = 10;
 
-function Playback({ preview, cues, style }: { preview: Preview; cues: Cue[]; style: CaptionStyle }) {
+function Playback({ preview, cues, style, face }: { preview: Preview; cues: Cue[]; style: CaptionStyle; face?: BrandFont }) {
   const player = useRef<HTMLVideoElement>(null);
   const active = useTool()?.active;
   const [time, setTime] = useState(preview.start);
@@ -35,7 +37,8 @@ function Playback({ preview, cues, style }: { preview: Preview; cues: Cue[]; sty
       <div aria-label="Current caption" style={{
         position: "absolute", insetInline: "4%", pointerEvents: "none", textAlign: "center",
         [style.position === "top" || !preview.video ? "top" : "bottom"]: style.position === "top" || !preview.video ? "6%" : "20%",
-        color: style.color, fontFamily: '"' + style.font + '", sans-serif', whiteSpace: "pre-line",
+        color: style.color, fontFamily: '"' + (face?.family ?? style.font) + '", sans-serif', whiteSpace: "pre-line",
+        fontStyle: face?.style, fontWeight: face?.weight,
         fontSize: "clamp(12px," + style.size / 6.4 + "cqw,32px)", textShadow: "0 1px 3px black, 0 0 3px black",
       }}>{cue?.text}</div>
     </div>
@@ -50,6 +53,8 @@ export function Captions() {
   const [cues, setCues] = useState<Cue[]>([]);
   const [page, setPage] = useState(0);
   const [style, setStyle] = useState<CaptionStyle>({ font: "Arial", size: 24, color: "#ffffff", position: "bottom" });
+  const [brand, setBrand] = useState<BrandSnapshot>();
+  const face = brand?.fonts.find(face => face.name === style.font);
   const [fonts, setFonts] = useState<string[]>([]);
   const [preview, setPreview] = useState<Preview>();
   const [from, setFrom] = useState(0);
@@ -151,6 +156,8 @@ export function Captions() {
           setPreview({ start, video, url: URL.createObjectURL(blob) });
           setFrom(start);
         } else {
+          if (format === "mp4" && brand) await checkBrand(brand);
+          task.signal.throwIfAborted();
           const output = await run<string>({ source: path, cues, format, target, style: format === "mp4" ? style : null });
           setSaved(output);
           setCuesDirty(false);
@@ -170,6 +177,7 @@ export function Captions() {
     presets={<Presets tool="captions" disabled={busy} draft={{ language, ...style }}
       apply={o => {
         const { language, ...nextStyle } = o;
+        setBrand(undefined);
         setLanguage(language);
         if (source?.render) changeStyle(nextStyle);
         else setStyle(nextStyle);
@@ -208,10 +216,23 @@ export function Captions() {
           {preview && preview.start + 30000 < source.duration && <button className="wwk-btn" disabled={busy}
             onClick={() => void work("preview_captions", preview.start + 30000)}>Next 30 s</button>}
         </div>
-        {preview ? <Playback key={preview.url} preview={preview} cues={cues} style={style} />
+        {preview ? <Playback key={preview.url} preview={preview} cues={cues} style={style} face={face} />
           : <p className="tool-note">Load up to 30 seconds from any point to check timing.</p>}
         {source.render && <>
           <h2>MP4 style</h2>
+          <div className="tool-row">
+            <BrandChoice tool="captions" disabled={busy} apply={(kit, color, face) => {
+              setBrand(kit);
+              changeStyle({ color, font: face?.name ?? "Arial" });
+            }} />
+            {brand && <>
+              <span>{brand.name}</span>
+              <button className="wwk-btn sm" disabled={busy} onClick={() => {
+                setBrand(undefined);
+                changeStyle({ color: "#ffffff", font: "Arial" });
+              }}>Clear kit</button>
+            </>}
+          </div>
           {missingFont && <p role="alert">Choose an installed font before exporting MP4.</p>}
           <div className="tool-row">
             <label>Position <select className="wwk-input" value={style.position} disabled={busy}

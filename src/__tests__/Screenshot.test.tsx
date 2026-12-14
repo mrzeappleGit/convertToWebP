@@ -78,6 +78,44 @@ function png(command: string) {
 }
 
 describe("Screenshot · Screenshot Editor", () => {
+  it("uses kit colors and guards previously annotated labels if a font disappears", async () => {
+    const canvas = await open();
+    const face = { name: "Verdana", family: "Verdana", hash: btoa("a".repeat(32)), weight: 400, style: "italic" };
+    const kit = { id: crypto.randomUUID(), version: 1,
+      value: { name: "Studio", colors: ["#224466"], fonts: [face], logo: null } };
+    let missing = false;
+    calls.mockImplementation(async cmd => {
+      if (cmd === "list_records") return [kit];
+      if (cmd === "load_record") return kit;
+      if (cmd === "brand_font") {
+        if (missing) throw Error("Missing font Verdana");
+        return face;
+      }
+    });
+    click("Brand kit");
+    fireEvent.click(await screen.findByRole("button", { name: "Studio" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply kit" }));
+    await waitFor(() => expect(screen.getByLabelText("Color")).toHaveValue("#224466"));
+    click("Label");
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "A" } });
+    fireEvent.keyDown(canvas, { key: "Enter" });
+    await ready();
+    click("Rectangle");
+    drag(canvas, 5, 5, 10, 10);
+    await ready();
+    missing = true;
+    click("Undo");
+    await ready();
+    expect(button("Redo")).toBeEnabled();
+    click("Copy PNG");
+    await screen.findByText(/Missing font Verdana/);
+    expect(calls).not.toHaveBeenCalledWith("copy_png", expect.anything(), expect.anything());
+    click("Undo");
+    await ready();
+    click("Copy PNG");
+    await screen.findByText("PNG copied");
+  });
+
   it("masks before blur and after all edits, preserving the original and stripping hidden alpha", () => {
     const source = fixture.getContext("2d").getImageData(0, 0, 32, 16) as unknown as ImageData;
     source.data.set([130, 73, 42, 0], 31*4);

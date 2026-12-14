@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useState, type
 import type { ToolId } from "./catalog";
 import type { Status } from "./guards";
 import type { Prefs } from "./preferences";
-import type { changeTab, Tabs } from "./tabs";
+import type { changeTab, Tabs, WorkId } from "./tabs";
 
 export { useGuard } from "./guards";
 
@@ -22,7 +22,7 @@ interface Session {
   canStartEntry: () => boolean;
   setInstalling: (value: boolean) => void;
   closeTab: (id: ToolId, onApproved: () => void) => void;
-  report: (id: ToolId, status?: Status) => void;
+  report: (id: WorkId, status?: Status) => void;
 }
 
 export const WorkspaceContext = createContext<Session | null>(null);
@@ -43,7 +43,10 @@ export function useDismissOnGoTo(dismiss: () => void) {
 }
 
 export function useToolStatus(busy: boolean, dirty: boolean, replacingDirty?: () => boolean) {
-  const id = useTool()?.id;
+  useWorkStatus(useTool()?.id, busy, dirty, replacingDirty);
+}
+
+export function useWorkStatus(id: WorkId | undefined, busy: boolean, dirty: boolean, replacingDirty?: () => boolean) {
   const report = useContext(WorkspaceContext)?.report;
   useLayoutEffect(() => {
     if (id && report) report(id, { busy, dirty, replacingDirty });

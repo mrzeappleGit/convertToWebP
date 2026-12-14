@@ -3,7 +3,7 @@ type Span = { from: Point; to: Point };
 type Ink = { size: number; color: string };
 export type Mark =
   | (Span & Ink & { kind: "arrow" | "rectangle" })
-  | (Ink & { kind: "text"; from: Point; font: string; text: string })
+  | (Ink & { kind: "text"; from: Point; font: string; text: string; weight?: number; style?: string })
   | (Span & { kind: "blur" })
   | (Span & { kind: "redact" });
 
@@ -46,7 +46,7 @@ export function flattenImage(source: ImageData, marks: Mark[]): ImageData {
     if (mark.kind === "redact") continue;
     if (mark.kind === "text") {
       context.fillStyle = mark.color;
-      context.font = `bold ${mark.size}px ${mark.font}`;
+      context.font = `${mark.style ?? "normal"} ${mark.weight ?? "bold"} ${mark.size}px ${mark.font}`;
       context.textBaseline = "top";
       context.fillText(mark.text, from.x, from.y);
       continue;

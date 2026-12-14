@@ -1,10 +1,22 @@
 import type { Tool, ToolId } from "./catalog";
 
-export type Page = "Home" | "All tools" | "Favorites" | "Recent" | Tool["category"];
-export type Tabs = { opened: ToolId[]; mru: ToolId[]; active: ToolId | null; page: Page };
+export const automationPages = ["Brand Kits"] as const;
+export type AutomationPage = typeof automationPages[number];
+export type WorkId = ToolId | AutomationPage;
+export type Page = "Home" | "All tools" | "Favorites" | "Recent" | Tool["category"] | AutomationPage;
+export type Tabs = { opened: ToolId[]; mru: ToolId[]; active: ToolId | null; page: Page; visited?: AutomationPage[] };
+
+export function isAutomation(id: string): id is AutomationPage {
+  return automationPages.some(page => page === id);
+}
 
 export function changeTab(state: Tabs, action: { open: ToolId } | { close: ToolId } | { page: Page }): Tabs {
-  if ("page" in action) return { ...state, active: null, page: action.page };
+  if ("page" in action) {
+    const { page } = action;
+    const next = { ...state, active: null, page };
+    if (isAutomation(page) && !state.visited?.includes(page)) next.visited = [...state.visited ?? [], page];
+    return next;
+  }
   if ("open" in action) {
     const active = action.open;
     return {
@@ -17,5 +29,5 @@ export function changeTab(state: Tabs, action: { open: ToolId } | { close: ToolI
   const opened = state.opened.filter(id => id !== action.close);
   const mru = state.mru.filter(id => id !== action.close);
   if (state.active !== action.close) return { ...state, opened, mru };
-  return { opened, mru, active: mru[0] ?? null, page: "Home" };
+  return { ...state, opened, mru, active: mru[0] ?? null, page: "Home" };
 }

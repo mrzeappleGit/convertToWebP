@@ -3,15 +3,15 @@ import { WorkspaceContext, ToolContext } from "./session";
 import { tools, type ToolId } from "./catalog";
 import { checkWork, GuardContext, type Action, type Guard, type Status } from "./guards";
 import { useWorkspacePrefs } from "./preferences";
-import { changeTab } from "./tabs";
+import { changeTab, isAutomation, type WorkId } from "./tabs";
 import { ColorTransfer, createColorTransfer } from "./colorTransfer";
 
 export function ToolProvider({ id, active, children }: PropsWithChildren<{ id: ToolId; active: boolean }>) {
   return <ToolContext.Provider value={{ id, active }}>{children}</ToolContext.Provider>;
 }
 
-type Prompt = { action: Action; busy: boolean; ids: ToolId[] };
-const name = (id: ToolId) => tools.find(tool => tool.id === id)!.name;
+type Prompt = { action: Action; busy: boolean; ids: WorkId[] };
+const name = (id: WorkId) => isAutomation(id) ? id : tools.find(tool => tool.id === id)!.name;
 
 export function Modal({ onDismiss, className, children, ...props }: ComponentProps<"dialog"> & { onDismiss(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -44,7 +44,7 @@ export function Modal({ onDismiss, className, children, ...props }: ComponentPro
   );
 }
 
-function WorkDialog({ prompt, finish }: { prompt: Prompt; finish: (discard: boolean, goTo?: ToolId) => void }) {
+function WorkDialog({ prompt, finish }: { prompt: Prompt; finish: (discard: boolean, goTo?: WorkId) => void }) {
   const { action, busy, ids } = prompt;
   const discard = { close: "Discard and close", replace: "Discard and replace", quit: "Discard and quit",
     install: "Discard and install" };
@@ -71,11 +71,11 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [tabs, dispatch] = useReducer(changeTab, { opened: [], mru: [], active: null, page: "Home" });
   const [prefs, setPrefs] = useWorkspacePrefs();
   // Native callbacks and transfers need current flags even before a React paint.
-  const statuses = useRef(new Map<ToolId, Status>());
+  const statuses = useRef(new Map<WorkId, Status>());
   const transfers = useRef(new Set<ToolId>());
   const installLock = useRef(false);
   const [installing, setInstallState] = useState(false);
-  const [busyIds, setBusyIds] = useState(new Set<ToolId>());
+  const [busyIds, setBusyIds] = useState(new Set<WorkId>());
   const [transferIds, setTransferIds] = useState(new Set<ToolId>());
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const pending = useRef<{ resolve?: (ok: boolean) => void } | null>(null);
@@ -87,7 +87,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const canStartEntry = useCallback(() => !installLock.current && !pending.current
     && !document.querySelector('[aria-modal="true"], dialog[open]'), []);
 
-  const report = useCallback((id: ToolId, status?: Status) => {
+  const report = useCallback((id: WorkId, status?: Status) => {
     const wasBusy = statuses.current.get(id)?.busy;
     if (status) statuses.current.set(id, status);
     else statuses.current.delete(id);
@@ -111,7 +111,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     setInstallState(value);
   }, []);
 
-  const attempt = useCallback((action: Action, id?: ToolId) => {
+  const attempt = useCallback((action: Action, id?: WorkId) => {
     if (installLock.current || pending.current) return false;
     const target = action === "quit" || action === "install" ? undefined : id;
     const work = checkWork(statuses.current, transfers.current, action, target);
@@ -131,13 +131,13 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, []);
   const guard = useCallback<Guard>(async (action, id) => attempt(action, id), [attempt]);
 
-  function finish(discard: boolean, goTo?: ToolId) {
+  function finish(discard: boolean, goTo?: WorkId) {
     setPrompt(null);
     pending.current?.resolve?.(discard);
     pending.current = null;
     if (goTo) {
       for (const dismiss of overlays.current) dismiss();
-      dispatch({ open: goTo });
+      dispatch(isAutomation(goTo) ? { page: goTo } : { open: goTo });
     }
   }
 

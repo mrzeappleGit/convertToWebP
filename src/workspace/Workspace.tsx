@@ -5,17 +5,22 @@ import { Dashboard, Icon } from "./Dashboard";
 import { useInputActions } from "./chooser";
 import { ToolProvider } from "./SessionProvider";
 import { useDismissOnGoTo, useWorkspace } from "./session";
-import type { Page } from "./tabs";
+import { automationPages, isAutomation, type Page, type WorkId } from "./tabs";
 import "../styles/workspace.css";
 
 const panes = new Map(tools.map(tool => [tool.id, { ...tool, Component: lazy(tool.load) }]));
 const categories = [...new Set(tools.map(tool => tool.category))];
+const automation = {
+  "Brand Kits": lazy(() => import("../automation/BrandKits").then(module => ({ default: module.BrandKits }))),
+};
 
-class PaneBoundary extends ReactComponent<PropsWithChildren<{ id: ToolId }>> {
+class PaneBoundary extends ReactComponent<PropsWithChildren<{ id: WorkId }>> {
   state = { error: null };
   static getDerivedStateFromError(error: unknown) { return { error }; }
   render() {
-    return this.state.error ? <LoadFailure id={this.props.id} error={this.state.error} /> : this.props.children;
+    if (!this.state.error) return this.props.children;
+    return isAutomation(this.props.id) ? <p role="alert">Could not load {this.props.id}. {String(this.state.error)}</p>
+      : <LoadFailure id={this.props.id} error={this.state.error} />;
   }
 }
 
@@ -47,7 +52,7 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
 
   useLayoutEffect(() => {
     if (focusHeading.current) {
-      main.current?.querySelector("h1")?.focus({ preventScroll: true });
+      main.current?.querySelector<HTMLElement>(".ws-dashboard h1")?.focus({ preventScroll: true });
       focusHeading.current = false;
     }
     const selected = tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -89,6 +94,8 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
       {navItem("Recent")}
       {collapsed ? <hr /> : <div className="ws-caption">Categories</div>}
       {categories.map(category => navItem(category))}
+      {collapsed ? <hr /> : <div className="ws-caption">Automation</div>}
+      {automationPages.map(page => navItem(page))}
       {!narrow && (
         <button className="ws-collapse" aria-label={toggle} title={toggle}
           onClick={() => setPrefs(prev => ({ ...prev, collapsed: !prev.collapsed }))}>
@@ -157,11 +164,19 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
           </div>
         )}
         <main ref={main} className="ws-main">
-          {!tabs.active && (
+          {!tabs.active && !isAutomation(tabs.page) && (
             <Dashboard key={tabs.page} page={tabs.page} prefs={prefs} setPrefs={setPrefs}
               visit={page => { focusHeading.current = true; visit(page); }} open={open}
               browse={actions?.browse} reopen={actions?.reopen} />
           )}
+          {tabs.visited?.map(page => {
+            const Component = automation[page];
+            return <div className="ws-pane" key={page} hidden={!!tabs.active || tabs.page !== page}>
+              <PaneBoundary id={page}>
+                <Suspense fallback={<p role="status">Loading {page}…</p>}><Component /></Suspense>
+              </PaneBoundary>
+            </div>;
+          })}
           {tabs.opened.map(id => {
             const { Component, name } = panes.get(id)!;
             return (

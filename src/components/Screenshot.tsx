@@ -1,4 +1,6 @@
 import { Presets } from "../automation/Presets";
+import { BrandChoice } from "../automation/BrandKits";
+import { checkBrand, type BrandFont, type BrandSnapshot } from "../automation/brand";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { invoke } from "../invoke";
 import { publishDocument, readDocument } from "../documents";
@@ -10,7 +12,8 @@ import { bounds, flattenImage, surface, type Mark, type Point } from "./annotati
 import { pickFile, savePath, ToolPanel } from "./ToolPanel";
 
 type Monitor = { width: number; height: number };
-type Shot = { name: string; source: ImageData; preview: ImageData; history: Mark[]; index: number };
+type Annotation = Mark & { brand?: BrandSnapshot };
+type Shot = { name: string; source: ImageData; preview: ImageData; history: Annotation[]; index: number };
 const limit = 64 * 1024 * 1024;
 const tools = { arrow: "Arrow", rectangle: "Rectangle", text: "Label", blur: "Blur (cosmetic)", redact: "Redact" };
 
@@ -24,6 +27,12 @@ async function decode(bytes: Uint8Array) {
     return context.getImageData(0, 0, image.width, image.height);
   } finally {
     image.close();
+  }
+}
+
+async function verifyMarks(marks: Annotation[]) {
+  for (const kit of new Set(marks.map(mark => mark.brand))) {
+    if (kit) await checkBrand(kit);
   }
 }
 
@@ -166,6 +175,8 @@ export function Screenshot() {
   const currentFrame = useCallback(() => frames.current[monitor], [monitor]);
   const [kind, setKind] = useState<Mark["kind"]>("arrow");
   const [color, setColor] = useState("#ff4136");
+  const [brand, setBrand] = useState<BrandSnapshot>();
+  const [font, setFont] = useState<BrandFont>();
   const [label, setLabel] = useState("");
   const [size, setSize] = useState(4);
   const [error, setError] = useState("");
@@ -263,7 +274,7 @@ export function Screenshot() {
     finally { releaseCapture(); }
   }
 
-  async function revise(index: number, mark?: Mark) {
+  async function revise(index: number, mark?: Annotation) {
     if (!shot || busy || index < 0 || (!mark && index > shot.history.length)) return;
     // A previous save can still contain pixels this revision will redact.
     clearOutput();
@@ -279,12 +290,13 @@ export function Screenshot() {
 
   function annotate(from: Point, to: Point) {
     if (!shot) return;
-    let mark: Mark;
+    let mark: Annotation;
     if (kind === "text") {
       if (!label.trim()) { setError("Type a label before placing it."); return; }
-      mark = { kind, from, text: label, color, font: "sans-serif", size: size * 6 };
+      mark = { kind, from, text: label, color, font: font ? JSON.stringify(font.family) : "sans-serif",
+        style: font?.style, weight: font?.weight, size: size * 6, brand };
     } else if (kind === "redact" || kind === "blur") mark = { kind, from, to };
-    else mark = { kind, from, to, size, color };
+    else mark = { kind, from, to, size, color, brand };
     void revise(shot.index + 1, mark);
   }
 
@@ -302,6 +314,8 @@ export function Screenshot() {
       context.putImageData(preview, 0, 0);
       const blob = await context.canvas.convertToBlob({ type: "image/png" });
       const bytes = new Uint8Array(await blob.arrayBuffer());
+      // A missing asset blocks publication but must never block undo.
+      await verifyMarks(shot.history.slice(0, shot.index));
       if (id !== version.current) return;
       if (path) {
         const actual = await publishDocument(path, bytes);
@@ -318,6 +332,8 @@ export function Screenshot() {
   return <ToolPanel
     presets={<Presets tool="screenshot" disabled={busy || capturing} draft={{ kind, color, size }}
       apply={o => {
+        setBrand(undefined);
+        setFont(undefined);
         setKind(o.kind);
         setColor(o.color);
         setSize(o.size);
@@ -344,6 +360,21 @@ export function Screenshot() {
         {shot && <strong>{shot.name}</strong>}
       </div>
       {shot && <>
+        <div className="tool-row">
+          <BrandChoice tool="screenshot" disabled={busy} apply={(kit, color, face) => {
+            setBrand(kit);
+            setColor(color);
+            setFont(face);
+          }} />
+          {brand && <>
+            <span>{brand.name} · New annotations</span>
+            <button className="wwk-btn sm" disabled={busy} onClick={() => {
+              setBrand(undefined);
+              setFont(undefined);
+              setColor("#ff4136");
+            }}>Clear kit</button>
+          </>}
+        </div>
         <div className="tool-row">
           {(Object.keys(tools) as Mark["kind"][]).map(id => <button key={id} aria-pressed={kind === id}
             className={kind === id ? "wwk-btn primary" : "wwk-btn"} disabled={busy}

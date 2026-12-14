@@ -3,6 +3,7 @@ import type { useWorkspacePrefs } from "./preferences";
 import type { Page } from "./tabs";
 
 const icons = {
+  "Brand Kits": "m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5v5",
   Home: "M3 10 12 3l9 7v10H15v-7H9v7H3Z",
   "All tools": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   Favorites: "M12 2 15 8.6 22 9.2 16.7 14l1.6 7-6.3-3.7L5.7 21l1.6-7L2 9.2l7-.6Z",

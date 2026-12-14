@@ -1,4 +1,5 @@
 mod assets;
+mod brand;
 mod library;
 mod background;
 mod models;
@@ -1288,6 +1289,7 @@ pub fn run() {
             capture::capture_display, capture::sample_pixel,
             screenshot::copy_png,
             variants::variant_layout, variants::render_variant,
+            brand::brand_logo, brand::brand_font,
             watermark::installed_fonts, watermark::watermark_info, watermark::pick_watermark_images,
             watermark::preview_watermark, watermark::apply_watermark,
             captions::caption_info, captions::transcribe, captions::preview_captions, captions::write_captions,

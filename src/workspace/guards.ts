@@ -1,8 +1,8 @@
 import { createContext, useContext } from "react";
-import type { ToolId } from "./catalog";
+import type { WorkId } from "./tabs";
 
 export type Action = "close" | "replace" | "quit" | "install";
-export type Guard = (action: Action, id?: ToolId) => Promise<boolean>;
+export type Guard = (action: Action, id?: WorkId) => Promise<boolean>;
 export const GuardContext = createContext<Guard>(async () => true);
 export function useGuard(): Guard {
   return useContext(GuardContext);
@@ -10,7 +10,7 @@ export function useGuard(): Guard {
 
 export type Status = { busy: boolean; dirty: boolean; replacingDirty?: () => boolean };
 
-export function checkWork(statuses: Map<ToolId, Status>, transfers: Set<ToolId>, action: Action, target?: ToolId) {
+export function checkWork(statuses: Map<WorkId, Status>, transfers: ReadonlySet<WorkId>, action: Action, target?: WorkId) {
   const ids = target ? [target] : [...new Set([...statuses.keys(), ...transfers])];
   const busy = ids.filter(id => statuses.get(id)?.busy || transfers.has(id));
   if (busy.length) return { busy: true, ids: busy };

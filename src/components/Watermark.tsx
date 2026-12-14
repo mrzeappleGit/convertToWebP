@@ -1,4 +1,6 @@
 import { Presets } from "../automation/Presets";
+import { BrandChoice } from "../automation/BrandKits";
+import { checkBrand, type BrandSnapshot } from "../automation/brand";
 import { useEffect, useMemo, useRef, useState } from "react";
 import licenses from "../assets/Watermark-licenses.txt?raw";
 import { invoke } from "../invoke";
@@ -50,6 +52,7 @@ export function Watermark() {
   const [selected, setSelected] = useState("");
   const [previewPaused, setPreviewPaused] = useState(false);
   const [draft, setDraft] = useState(initial);
+  const [brand, setBrand] = useState<BrandSnapshot>();
   const [fonts, setFonts] = useState<string[]>();
   const [error, setError] = useState("");
   const [results, setResults] = useState<Result[]>([]);
@@ -121,7 +124,10 @@ export function Watermark() {
     const input = await inspect(() => pickFile("Choose logo", "Images", images), "file");
     if (!input) return;
     const logo = await read(input.path, true);
-    if (token === revision.current) edit({ logo, useLogo: true });
+    if (token === revision.current) {
+      setBrand(undefined);
+      edit({ logo, useLogo: true });
+    }
   }
 
   async function add() {
@@ -173,6 +179,8 @@ export function Watermark() {
         }
         update(index, { progress: 0 });
         try {
+          if (brand) await checkBrand(brand);
+          task.signal.throwIfAborted();
           const saved = await runCreative<string>("apply_watermark", {
             path, sourceHash: hash, settings: request.settings, target: targets[index],
           }, task.signal, progress => update(index, { progress }));
@@ -190,6 +198,7 @@ export function Watermark() {
   return <ToolPanel
     presets={<Presets tool="watermark" disabled={busy || !photo} draft={{ ...draft, font }}
       apply={o => {
+        setBrand(undefined);
         edit(o);
         setPreviewPaused(true);
       }} />}
@@ -203,6 +212,19 @@ export function Watermark() {
       {controller && <button className="wwk-btn" onClick={() => controller.abort()}>Cancel</button>}
     </div>
     {photo && <>
+      <div className="tool-row">
+        <BrandChoice tool="watermark" disabled={busy} apply={(kit, color, face) => {
+          setBrand(kit);
+          edit({ color, font: face?.name ?? "", useLogo: !!kit.logo, logo: kit.logo ?? undefined });
+        }} />
+        {brand && <>
+          <span>{brand.name}</span>
+          <button className="wwk-btn sm" disabled={busy} onClick={() => {
+            setBrand(undefined);
+            edit({ font: "", logo: undefined, useLogo: false, color: initial.color });
+          }}>Clear kit</button>
+        </>}
+      </div>
       <div className="tool-grid">
         <div className="tool-section">
           <div className="tool-row">
