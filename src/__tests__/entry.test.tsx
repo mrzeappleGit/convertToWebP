@@ -90,7 +90,9 @@ it("highlights favorites first, moves and scrolls selection, and opens on Enter 
   press("Enter");
   expect(search()).toHaveFocus();
   type("resize webp");
-  expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(selected()).toHaveTextContent("Image Converter");
+  expect(screen.getAllByRole("option")[1]).toHaveTextContent("Social Media Resizer");
   press("Enter");
   expect(screen.getByRole("tab", { name: "Image Converter" })).toHaveFocus();
   expect(screen.queryByRole("dialog")).toBeNull();

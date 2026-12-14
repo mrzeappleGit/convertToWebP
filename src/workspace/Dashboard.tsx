@@ -17,6 +17,7 @@ const icons = {
   diff: "M12 3v18M2 12h7m6 0h7m-3.5-3.5v7",
   compare: "M12 2v20M9 5H3v14h6M15 5h6v14h-6M3 16l4-5 2 2m6 0 2-3 4 6",
   background: "M3 7V3h4m10 0h4v4M3 17v4h4m10 0h4v-4M15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM6 18a6 5 0 0 1 12 0Z",
+  social: "M3 3h12v12H3zM8 18v3h13V8h-3M6 12l3-4 3 4",
   screenshot: "M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M7 17l1-4 7-7 3 3-7 7-4 1Zm6-9 3 3",
   svgopt: "M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M7 12l5-5 5 5-5 5Z",
   metadata: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6M10 10v3m0-6v.1",

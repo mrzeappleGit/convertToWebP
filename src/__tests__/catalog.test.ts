@@ -10,6 +10,7 @@ describe("tool catalog", () => {
       ["compare", "Image Comparison", "Images"],
       ["background", "Background Remover", "Images"],
       ["screenshot", "Screenshot Editor", "Images"],
+      ["social", "Social Media Resizer", "Images"],
       ["video", "Video Converter", "Video"],
       ["vcompress", "Video Compressor", "Video"],
       ["thumbnail", "Thumbnail Generator", "Video"],
@@ -37,7 +38,7 @@ describe("tool catalog", () => {
 
 describe("compatible", () => {
   it.each([
-    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["background", "base64", "compare", "converter", "crop", "favicon", "metadata", "palette", "picker", "renamer", "screenshot", "svg"] },
+    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["background", "base64", "compare", "converter", "crop", "favicon", "metadata", "palette", "picker", "renamer", "screenshot", "social", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
     { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "metadata", "renamer", "thumbnail", "vcompress", "video"] },
     { extensions: ["MP3", "wav", "aac", "m4a", "flac", "ogg", "opus", "wma"], ids: ["metadata", "renamer"] },
@@ -67,13 +68,14 @@ describe("compatible", () => {
 
   it("excludes the sender", () => {
     expect(compatible({ path: "A.PNG", kind: "file", hasImages: false }, "crop").map(t => t.id).sort())
-      .toEqual(["background", "base64", "compare", "converter", "favicon", "metadata", "palette", "picker", "renamer", "screenshot", "svg"]);
+      .toEqual(["background", "base64", "compare", "converter", "favicon", "metadata", "palette", "picker", "renamer", "screenshot", "social", "svg"]);
   });
 });
 
 describe("searchTools", () => {
   it("requires every word", () => {
-    expect(searchTools("RESIZE webp", []).map(t => t.id)).toEqual(["converter"]);
+    expect(searchTools("RESIZE webp", []).map(t => t.id)).toEqual(["converter", "social"]);
+    expect(searchTools("story padding", []).map(t => t.id)).toEqual(["social"]);
   });
 
   it("matches task synonyms", () => {
@@ -105,7 +107,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audio", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
+      .toEqual(["text", "crop", "audio", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "social", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(27);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(28);
+  });
+
+  it("opens Social Media Resizer from Images without exporting", async () => {
+    render(<App />);
+    click("Images");
+    click("Social Media Resizer");
+    expect(await screen.findByRole("heading", { name: "Social Media Resizer" })).toBeVisible();
+    expect(button("Open photo")).toBeEnabled();
+    expect(button("Export PNGs")).toBeDisabled();
   });
 
   it("opens Screenshot Editor from Images without capturing", async () => {

@@ -23,9 +23,9 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-struct Source {
-    pixels: RgbaImage,
-    hash: [u8; 32],
+pub(crate) struct Source {
+    pub(crate) pixels: RgbaImage,
+    pub(crate) hash: [u8; 32],
 }
 
 // Final, straight alpha. One byte per pixel rather than a JSON number per sample.
@@ -63,7 +63,7 @@ impl Source {
     }
 }
 
-fn read(path: &Path) -> Result<Source> {
+pub(crate) fn read(path: &Path) -> Result<Source> {
     let data = read_bytes(path, DOCUMENT_LIMIT)?;
     let mut reader = ImageReader::new(Cursor::new(&data))
         .with_guessed_format()

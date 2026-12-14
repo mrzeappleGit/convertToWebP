@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -69,6 +69,13 @@ export const tools: Tool[] = [
     keywords: ["paste", "region", "arrow", "rectangle", "label", "blur", "redaction", "privacy"],
     accepts: images,
     load: () => import("../components/Screenshot").then(m => ({ default: m.Screenshot })),
+  },
+  {
+    id: "social", name: "Social Media Resizer", category: "Images", icon: "▥",
+    purpose: "Crop or fit photos into labeled sizes for social posts.",
+    keywords: ["square", "portrait", "story", "landscape", "thumbnail", "link card", "padding", "variants", "focus"],
+    accepts: images,
+    load: () => import("../components/SocialResize").then(m => ({ default: m.SocialResize })),
   },
   {
     id: "video", name: "Video Converter", category: "Video", icon: "▶",
