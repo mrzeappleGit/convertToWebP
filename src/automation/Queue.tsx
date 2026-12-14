@@ -26,10 +26,12 @@ export function Queue() {
       const active = jobs.some(j => ["Running", "Canceling", "Pending"].includes(j.state));
       const retryable = jobs.some(j => j.state === "Failed" && j.spec);
       const count = jobs.filter(j => j.state === "Completed").length;
+      const skipped = jobs.filter(j => j.state === "Skipped").length;
       return <section className="tool-section" key={id} style={{ overflowWrap: "anywhere" }}>
         <div className="tool-row">
           <h2>{label}</h2>
-          <span>{!active && count && count < jobs.length ? "Partially complete · " : ""}{count} / {jobs.length} completed</span>
+          <span>{!active && count && count + skipped < jobs.length ? "Partially complete · " : ""}{count} / {jobs.length} completed
+            {skipped > 0 && " · " + skipped + " skipped"}</span>
           {active && <button className="wwk-btn" onClick={() => void cancelRun(id)}>Cancel run</button>}
           {retryable && <button className="wwk-btn" onClick={() => retry(id)}>Retry failed</button>}
         </div>
@@ -44,7 +46,7 @@ export function Queue() {
               <span>Check your input and start a fresh run in the editor.</span>
             </>}
           </div>
-          <div className="tool-note">{job.paths.join(" + ")}{job.target && !job.output && " → " + job.target}</div>
+          <div className="tool-note">{job.paths.join(" + ")}{job.target && !job.output && job.state !== "Skipped" && " → " + job.target}</div>
           {job.error && <div>{job.error}</div>}
           {job.output && (job.tool ? <SendTo source={job.tool} paths={[job.output]} /> : <div>{job.output}</div>)}
         </div>)}

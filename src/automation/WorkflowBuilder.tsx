@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { pickFolder, ToolPanel } from "../components/ToolPanel";
 import { invoke } from "../invoke";
 import { useGuard, usePending, useWorkspace, useWorkStatus } from "../workspace/session";
-import { blank, listWorkflows, saveWorkflow, validate, type Workflow } from "./graph";
+import { blank, copyPath, isLinear, listWorkflows, saveWorkflow, validate, type Graph, type Workflow } from "./graph";
+import { Advanced } from "./Advanced";
+import { Outline } from "./NodeList";
 import { deleteRecord } from "./library";
 import { previewRun, runWorkflow, type RunPreview } from "./runner";
 import { Steps } from "./Steps";
@@ -24,6 +26,7 @@ export function WorkflowBuilder() {
   const [message, setMessage] = useState("");
   const [runMessage, setRunMessage] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const { graph, name } = draft;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
   const issues = validate(graph);
@@ -60,6 +63,7 @@ export function WorkflowBuilder() {
 
   function reset(next: Workflow) {
     clear();
+    setAdvanced(false);
     setHistory([]);
     setDraft(next);
     setBaseline(next);
@@ -72,8 +76,8 @@ export function WorkflowBuilder() {
     reset(item ? structuredClone(item) : fresh());
   }
 
-  async function save(copy: boolean) {
-    const id = copy ? crypto.randomUUID() : graph.id;
+  async function save(copy: boolean, original = graph) {
+    const id = copy ? crypto.randomUUID() : original.id;
     const exists = (title: string) => saved.some(item => item.graph.id !== id && item.name.toLowerCase() === title.toLowerCase());
     let title = name.trim();
     if (copy) {
@@ -83,7 +87,7 @@ export function WorkflowBuilder() {
       while (exists(title)) title = base + " " + n++;
     }
     if (exists(title)) throw Error("That workflow name is already in use.");
-    const next = { name: title, graph: { ...graph, id } };
+    const next = { name: title, graph: { ...original, id } };
     await saveWorkflow(title, next.graph);
     clear();
     setDraft(next);
@@ -92,6 +96,13 @@ export function WorkflowBuilder() {
     setSaved(await listWorkflows());
     setMessage(copy ? "Duplicate saved." : "Workflow saved.");
   }
+
+  async function copyRoute(ids: string[]) {
+    if (dirty && !await guard("replace", "Workflow Builder")) return;
+    task(() => save(true, copyPath(graph, ids)));
+  }
+
+  const editor = { graph, change: (next: Graph) => edit({ name, graph: next }), task };
 
   async function remove() {
     if (!await guard("replace", "Workflow Builder")) return;
@@ -163,7 +174,12 @@ export function WorkflowBuilder() {
             {paths.map(path => <p className="tool-note" key={path}>{path}</p>)}
           </details>}
       </section>
-      <Steps graph={graph} change={next => edit({ name, graph: next })} task={task} />
+      <div className="tool-row" role="group" aria-label="Workflow editor">
+        <button className={"wwk-btn" + (!advanced ? " primary" : "")} aria-pressed={!advanced} onClick={() => setAdvanced(false)}>Steps</button>
+        <button className={"wwk-btn" + (advanced ? " primary" : "")} aria-pressed={advanced} onClick={() => setAdvanced(true)}>Advanced</button>
+      </div>
+      {advanced ? <Advanced {...editor} /> : isLinear(graph) ? <Steps {...editor} /> :
+        <Outline graph={graph} copy={ids => void copyRoute(ids)} />}
       <section className="tool-section">
         {issues.map(issue => <p className="tool-note" key={issue.node ?? "graph"}>{issue.message}</p>)}
         {error && <p role="alert">{error}</p>}
@@ -179,7 +195,9 @@ export function WorkflowBuilder() {
             Brand kit · {kit.name}{kit.logo && " · " + kit.logo.path}
           </p>)}
           {preview.items.map((item, i) => <div key={i} style={{ userSelect: "text" }}>
-            <p className="tool-note">{item.path} → {item.branch}</p><strong>{item.target}</strong>
+            <p className="tool-note">{item.path} → {item.branch}</p>
+            {item.estimate && <p className="tool-note">Estimate · {item.estimate}</p>}
+            <strong>{item.target}</strong>
           </div>)}
           <div className="tool-row">
             <button className="wwk-btn primary" onClick={run}>Run</button>

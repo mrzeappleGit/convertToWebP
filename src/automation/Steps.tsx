@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { pickFolder } from "../components/ToolPanel";
 import { invoke } from "../invoke";
-import { actions, applyPreset, checkBackgroundModel, createNode, type Kind, type NodeSpec } from "./actions";
+import { actions, applyPreset, checkModel, createNode, type Kind, type NodeSpec } from "./actions";
 import { listKits, type BrandSnapshot } from "./brand";
 import { linear, ordered, type Graph } from "./graph";
-import type { Options, ToolOptions } from "./options";
+import { presetOptions, type Options, type ToolOptions } from "./options";
 import { Presets } from "./Presets";
 
 const inputStyle = { minWidth: 0, width: "100%", display: "block" };
@@ -17,9 +17,10 @@ const fields = (settings: Options, edit: (patch: Options) => void) => ({
           Number(e.target.value) : e.target.value })} />
     </label>;
   },
-  select(key: string, label: string, items: string[]) {
+  select(key: string, label: string, items: (string | number)[]) {
     return <label style={cell}>{label}
-      <select className="wwk-input" style={inputStyle} value={String(settings[key])} onChange={e => edit({ [key]: e.target.value })}>
+      <select className="wwk-input" style={inputStyle} value={String(settings[key])}
+        onChange={e => edit({ [key]: typeof settings[key] === "number" ? +e.target.value : e.target.value })}>
         {items.map(value => <option key={value} value={value}>{value || "Choose…"}</option>)}
       </select>
     </label>;
@@ -29,16 +30,16 @@ const fields = (settings: Options, edit: (patch: Options) => void) => ({
   },
 });
 
-function BackgroundStatus() {
+export function ModelStatus({ kind }: { kind: "background" | "captions" }) {
   const [message, setMessage] = useState("Checking the local model…");
   useEffect(() => {
     let current = true;
-    void checkBackgroundModel().then(
+    void checkModel(kind).then(
       () => { if (current) setMessage("Model available offline."); },
       e => { if (current) setMessage(e instanceof Error ? e.message : String(e)); },
     );
     return () => { current = false; };
-  }, []);
+  }, [kind]);
   return <span className="tool-note" role="status">{message}</span>;
 }
 
@@ -91,9 +92,59 @@ function WatermarkFields({ settings, edit }: { settings: NodeSpec<"watermark">["
 
 type Controls = { node: NodeSpec; change(node: NodeSpec): void; task(operation: () => Promise<void>): void };
 export function StepSettings({ node, change, task }: Controls) {
-  const edit = (patch: Options) => change({ ...node, settings: { ...node.settings, ...patch } } as NodeSpec);
+  const edit = (patch: Options) => {
+    if (node.kind === "convert" && patch.sizeMode) {
+      const hidden = patch.sizeMode === "target" ? "quality" : "targetSize";
+      try { presetOptions("converter", { [hidden]: node.settings[hidden] }); }
+      catch { patch[hidden] = actions.convert.defaults[hidden]; }
+    }
+    if (node.kind === "condition" && patch.fact) {
+      patch.operator = "=";
+      patch.value = patch.fact === "type" ? actions.condition.defaults.value : "0";
+    }
+    if (node.kind === "video" && patch.fmt) {
+      patch.vc = patch.fmt === "webm" ? "VP9" : "H.264";
+      patch.ac = patch.fmt === "webm" ? "Opus" : "AAC";
+    }
+    if (node.kind === "video" && patch.vc) {
+      patch.crf = patch.vc === "VP9" ? 31 : patch.vc === "H.265 (HEVC)" ? 28 : 23;
+    }
+    if (node.kind === "audio" && (patch.format === "ogg" && node.settings.bitrate > 160 ||
+      patch.format === "aac" && node.settings.bitrate > 256)) patch.bitrate = 128;
+    change({ ...node, settings: { ...node.settings, ...patch } } as NodeSpec);
+  };
   const { input, select, toggle } = fields(node.settings, edit);
   switch (node.kind) {
+    case "condition": return <div className="tool-row">
+      {select("fact", "File fact", ["type", "bytes", "width", "height", "duration"])}
+      {select("operator", "Comparison", node.settings.fact === "type" ? ["=", "!="] : ["=", "!=", "<", "<=", ">", ">="])}
+      {input("value", "Value")}
+    </div>;
+    case "trim": return <div className="tool-row">{input("start", "Start (seconds)")}{input("end", "End (seconds)")}</div>;
+    case "frame": return <div className="tool-row">
+      {input("seconds", "Time (seconds)")}{select("format", "Format", ["png", "jpg"])}
+    </div>;
+    case "captions": return <div className="tool-row">
+      {select("language", "Language (blank for auto)", ["", "en", "es", "fr", "de", "it", "pt", "nl", "pl", "ru", "uk",
+        "zh", "ja", "ko", "ar", "hi", "tr", "vi", "id", "sv"])}
+      {select("format", "Format", ["srt", "vtt"])}
+    </div>;
+    case "video": return <div className="tool-row">
+      {select("fmt", "Format", ["mp4", "webm"])}
+      {select("vc", "Video codec", node.settings.fmt === "webm" ? ["VP9"] : ["H.264", "H.265 (HEVC)"])}
+      {select("ac", "Audio codec", node.settings.fmt === "webm" ? ["Opus"] : ["AAC", "Opus"])}
+      {input("crf", "CRF", "number", 0, 51)}
+      {select("res", "Height (px)", ["original", "1080", "720", "480"])}
+    </div>;
+    case "audio": case "extract": {
+      const { format } = node.settings;
+      return <div className="tool-row">
+        {select("format", "Format", node.kind === "audio" ? ["mp3", "wav", "flac", "aac", "ogg"] : ["mp3", "wav", "flac"])}
+        {node.kind === "audio" && <>{select("sampleRate", "Sample rate (Hz)", [44100, 48000])}{select("channels", "Channels", [1, 2])}</>}
+        {!["wav", "flac"].includes(format) && select("bitrate", "Bitrate (kbps)",
+          [96, 128, 160, 192, 256, 320].filter(n => n <= (format === "ogg" ? 160 : format === "aac" ? 256 : 320)))}
+      </div>;
+    }
     case "fit": case "crop": case "resize": {
       const { width, height } = node.settings;
       return <div className="tool-row">
@@ -155,18 +206,20 @@ export function Steps({ graph, change, task }: Props) {
       <div className="tool-row">
         <h2>Steps</h2>
         <select className="wwk-input" aria-label="Action" value={kind} onChange={e => setKind(e.target.value as Kind)}>
-          {Object.entries(actions).filter(([key]) => !["input", "export", "skip"].includes(key))
+          {Object.entries(actions).filter(([key]) => !["input", "export", "skip", "condition"].includes(key))
             .map(([key, action]) => <option key={key} value={key}>{action.title}</option>)}
         </select>
         <button className="wwk-btn" disabled={nodes.length >= 100}
           onClick={() => replace([...nodes.slice(0, last), createNode(kind), nodes[last]])}>Add step</button>
       </div>
       <p className="tool-note">{actions[kind].hint}</p>
-      {kind === "background" && <BackgroundStatus />}
+      {(kind === "background" || kind === "captions") && <ModelStatus key={kind} kind={kind} />}
       <details className="tool-note">
         <summary>Supported files and interactive tools</summary>
         JPEG, PNG, WebP, GIF, BMP and TIFF photos up to 8192 px per side, 16,777,216 pixels and 64 MiB.
         Image edits use the first frame. Optimize SVG accepts static SVGs only.
+        Video inputs include MP4, WebM, AVI, MKV, MOV, FLV and WMV. Audio inputs include MP3, WAV, FLAC,
+        AAC, M4A and OGG. Preview checks local encoders and clip times.
         Painting masks, choosing colors from the desktop and other interactive edits stay in their tools.
       </details>
     </section>

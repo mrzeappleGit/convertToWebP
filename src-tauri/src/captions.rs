@@ -254,7 +254,7 @@ unsafe extern "C" fn canceled(data: *mut std::ffi::c_void) -> bool {
     unsafe { (&*data.cast::<AtomicBool>()).load(Ordering::Acquire) }
 }
 
-fn recognize(
+pub(crate) fn recognize(
     exe: &Path,
     path: &str,
     language: Option<&str>,
@@ -423,7 +423,7 @@ fn lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-fn subtitles(cues: &[Cue], format: &str) -> Result<String> {
+pub(crate) fn subtitles(cues: &[Cue], format: &str) -> Result<String> {
     let (mut out, sep) = match format {
         "srt" => (String::new(), ','),
         "vtt" => ("WEBVTT\n\n".into(), '.'),

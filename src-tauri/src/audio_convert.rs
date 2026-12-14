@@ -18,7 +18,7 @@ pub enum Format {
 }
 
 impl Format {
-    fn encoder(self) -> &'static str {
+    pub(crate) fn encoder(self) -> &'static str {
         match self {
             Self::Mp3 => "libmp3lame",
             Self::Wav => "pcm_s16le",
@@ -28,7 +28,7 @@ impl Format {
         }
     }
 
-    fn muxer(self) -> &'static str {
+    pub(crate) fn muxer(self) -> &'static str {
         match self {
             Self::Mp3 => "mp3",
             Self::Wav => "wav",
@@ -72,14 +72,14 @@ fn formats(exe: &Path) -> Result<Vec<Format>, String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioOptions {
-    format: Format,
+    pub(crate) format: Format,
     sample_rate: u32,
     channels: u8,
     bitrate: Option<u32>,
 }
 
 impl AudioOptions {
-    fn validate(&self, available: &[Format]) -> Result<(), String> {
+    pub(crate) fn validate(&self, available: &[Format]) -> Result<(), String> {
         if !available.contains(&self.format) {
             return Err(format!(
                 "Local FFmpeg lacks the {} encoder.",
@@ -105,7 +105,7 @@ impl AudioOptions {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioInfo {
-    duration: f64,
+    pub(crate) duration: f64,
     sample_rate: u32,
     layout: String,
     codec: String,
@@ -122,7 +122,7 @@ fn audio_input(exe: &Path, input: &Path) -> Command {
     cmd
 }
 
-fn probe(exe: &Path, input: &Path) -> Result<AudioInfo, String> {
+pub(crate) fn probe(exe: &Path, input: &Path) -> Result<AudioInfo, String> {
     if !input.is_file() {
         return Err("Choose an existing audio file.".into());
     }
@@ -175,6 +175,19 @@ fn write_audio(
     target: &Path,
     task: &Job,
 ) -> Result<String, String> {
+    let file = stage_audio(exe, input, &options, target, task)?;
+    let saved = task.publish(file, target)?;
+    task.progress(1.);
+    Ok(saved)
+}
+
+pub(crate) fn stage_audio(
+    exe: &Path,
+    input: &Path,
+    options: &AudioOptions,
+    target: &Path,
+    task: &Job,
+) -> Result<tempfile::NamedTempFile, String> {
     task.check_sources()?;
     options.validate(&formats(exe)?)?;
     let source = probe(exe, input)?;
@@ -209,12 +222,10 @@ fn write_audio(
         return Err("Could not verify the exported audio format.".into());
     }
     task.check_sources()?;
-    let saved = task.publish(file, target)?;
-    task.progress(1.);
-    Ok(saved)
+    Ok(file)
 }
 
-const EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "ogg"];
+pub(crate) const EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "ogg"];
 
 #[tauri::command]
 pub async fn pick_audio_files(app: tauri::AppHandle) -> Vec<String> {

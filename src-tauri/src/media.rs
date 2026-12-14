@@ -107,7 +107,7 @@ fn diagnostic(stderr: &[u8]) -> String {
         .collect()
 }
 
-fn capture(
+pub(crate) fn capture(
     exe: &Path,
     path: &str,
     seconds: f64,
@@ -495,6 +495,18 @@ fn write_audio(
     target: &Path,
     task: &Job,
 ) -> Result<String, String> {
+    let file = stage_audio(exe, path, format, bitrate, target, task)?;
+    task.publish(file, target)
+}
+
+pub(crate) fn stage_audio(
+    exe: &Path,
+    path: &str,
+    format: &str,
+    bitrate: u32,
+    target: &Path,
+    task: &Job,
+) -> Result<NamedTempFile, String> {
     task.check_sources()?;
     let info = inspect(exe, path)?;
     if !info.has_audio {
@@ -517,7 +529,7 @@ fn write_audio(
         task,
         info.duration,
     )?;
-    task.publish(file, target)
+    Ok(file)
 }
 
 #[tauri::command]

@@ -4,26 +4,35 @@ import type { SvgResponse } from "../components/svgOptimize.worker";
 import { readDocument } from "../documents";
 import { invoke } from "../invoke";
 import type { ToolId } from "../workspace/catalog";
-import { actions, checkBackgroundModel, type NodeSpec } from "./actions";
+import { actions, checkModel, type NodeSpec } from "./actions";
 import { checkBrand, readFont, resolveKit, type BrandSnapshot } from "./brand";
-import { ordered, validate, type Graph } from "./graph";
+import { routes, selectEdges, validate, type FileFacts, type Graph, type Route } from "./graph";
 import type { Options } from "./options";
-import { captureSources, enqueueBatch, pendingLimit, type JobContext, type JobSpec } from "./queue";
+import { captureSources, enqueueBatch, pendingLimit, type JobContext, type JobSpec, type SourceStamp } from "./queue";
 
 type Target = { target: string; root: string; number: number };
 type Operation = { kind: string } & Options;
 type Resources = { brands: BrandSnapshot[]; fonts: { name: string; hash: string }[] };
-type Plan = Resources & { steps: Operation[]; target: Target };
-type StepResult = { output?: string; retained?: string[]; removed?: string[] };
-type PreviewItem = { path: string; branch: string; target: string; skipped: boolean };
+type Compiled = { operation: Operation; resources: Resources };
+type Plan = Resources & { steps: Operation[]; route: Route; target?: Target; sources: SourceStamp[] };
+type Cached = { job: string; facts?: FileFacts; svg?: string };
+type StepResult = { facts?: FileFacts; output?: string; retained?: string[]; removed?: string[] };
+type PreviewItem = { path: string; branch: string; target: string; skipped: boolean; estimate?: string };
 export type RunPreview = { graph: Graph; items: PreviewItem[]; brands: BrandSnapshot[] };
 const previews = new WeakMap<RunPreview, { current(): boolean; specs: JobSpec[] }>();
 
 async function compile(node: NodeSpec, resources: Resources): Promise<Operation> {
   const { kind } = node;
   switch (node.kind) {
-    case "background": {
-      await checkBackgroundModel();
+    case "condition": return { kind, fact: node.settings.fact };
+    case "trim": return { kind, start: Math.round(+node.settings.start * 1000), end: Math.round(+node.settings.end * 1000) };
+    case "frame": return { kind, format: node.settings.format, seconds: +node.settings.seconds };
+    case "audio": {
+      const { format, sampleRate, channels, bitrate } = node.settings;
+      return { kind, options: { format, sampleRate, channels, bitrate: ["wav", "flac"].includes(format) ? null : bitrate } };
+    }
+    case "captions": case "background": {
+      await checkModel(node.kind);
       break;
     }
     case "convert": {
@@ -69,25 +78,90 @@ async function optimize(ctx: JobContext, step: Operation, previous?: string) {
   }
 }
 
+const key = (path: string, node: NodeSpec) => node.id + ":" + path;
+
 const execute: JobSpec["execute"] = async (ctx, settings) => {
-  const { steps, target, brands, fonts } = settings as Plan;
-  for (const brand of brands) await checkBrand(brand);
-  for (const font of fonts) await readFont(font.name, font.hash);
-  let svg: string | undefined;
-  let result: StepResult = {};
-  for (const [index, step] of steps.entries()) {
+  const { steps, route, target, brands, fonts, sources } = settings as Plan;
+  let restore: string | undefined, svg: string | undefined;
+  let checked = false;
+  // A cached fork was reached via its unique upstream route. Resume there
+  // (including testing its port), without re-running any earlier operations.
+  const fork = route.nodes.findLastIndex(node => ctx.shared?.get(key(ctx.path, node))?.value);
+  for (let index = Math.max(0, fork - 1); index < steps.length; index++) {
+    const step = steps[index];
     await ctx.checkpoint();
-    if (step.kind === "svgopt") svg = await optimize(ctx, step, svg);
-    const args = { step, path: ctx.path, target, svg: step.kind === "svgopt" ? svg : undefined };
-    result = await runCreative<StepResult>("workflow_step", args, ctx.signal,
-      value => ctx.progress((index + value) / steps.length), ctx.job);
+    const node = route.nodes[index + 1];
+    const shared = ctx.shared?.get(key(ctx.path, node));
+    const cached = shared?.value as Cached | undefined;
+    let facts = cached?.facts;
+    if (cached) {
+      restore = cached.job;
+      svg = cached.svg;
+    } else {
+      if (step.kind === "skip") { ctx.skip?.(); return; }
+      if (!checked) {
+        for (const brand of brands) await checkBrand(brand);
+        for (const font of fonts) await readFont(font.name, font.hash);
+        checked = true;
+      }
+      if (step.kind === "svgopt") svg = await optimize(ctx, step, svg);
+      // A separate lease holds a read-only snapshot at a fork. Only the
+      // current attempt can refer to it. Pending cancellations also release it.
+      let share: string | undefined;
+      if (shared && shared.remaining > 1) {
+        share = "q-" + crypto.randomUUID();
+        await invoke("queue_begin", { job: share, sources });
+        shared.release = () => invoke("queue_end", { job: share });
+      }
+      const args = { step, path: ctx.path, target, restore, share, svg: step.kind === "svgopt" ? svg : undefined };
+      try {
+        const result = await runCreative<StepResult>("workflow_step", args, ctx.signal,
+          value => ctx.progress((index + value) / steps.length), ctx.job);
+        if (step.kind === "export") {
+          if (!result?.output) throw Error("No workflow output was published.");
+          return result.output;
+        }
+        restore = undefined;
+        facts = result?.facts;
+        if (shared && share) shared.value = { job: share, facts, svg } satisfies Cached;
+      } catch (error) {
+        if (share && shared?.release) {
+          await shared.release();
+          shared.release = undefined;
+        }
+        throw error;
+      }
+    }
+    if (node.kind === "condition" && !selectEdges({ ...node, edges: route.edges }, facts ?? {}).length) {
+      ctx.skip?.();
+      return;
+    }
     ctx.progress((index + 1) / steps.length);
   }
-  if (!result?.output) throw Error("No workflow output was published.");
-  return result.output;
+  throw Error("Missing workflow endpoint.");
 };
 
 const output = (result: unknown) => typeof result === "string" ? result : undefined;
+
+// Extension changes are deterministic. Prune impossible routes before probing
+// type-specific operations. Other tests must use the actual intermediate file.
+function possible(route: Route, path: string) {
+  let type = path.split(".").at(-1)!.toLowerCase();
+  for (const node of route.nodes) {
+    switch (node.kind) {
+      case "condition":
+        if (node.settings.fact === "type" && !selectEdges({ ...node, edges: route.edges }, { type }).length) return false;
+        break;
+      case "convert": type = ["JPEG", "JPEGLI"].includes(node.settings.format) ? "jpg"
+        : node.settings.format === "TIFF" ? "tif" : node.settings.format.toLowerCase(); break;
+      case "fit": case "resize": case "crop": case "watermark": type = "png"; break;
+      case "background": case "audio": case "extract": case "captions": case "frame": type = node.settings.format; break;
+      case "video": type = node.settings.fmt; break;
+      case "trim": type = "mp4"; break;
+    }
+  }
+  return true;
+}
 
 export async function previewRun(graph: Graph, paths: string[], label = "Workflow"): Promise<RunPreview> {
   const issues = validate(graph);
@@ -96,37 +170,65 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
   const files = [...new Set(paths)];
   if (!files.length) throw Error("Choose input files or a folder.");
   if (files.length > pendingLimit) throw Error("Split the batch into selections of up to 500 files.");
-  const nodes = ordered(snapshot).slice(1);
-  const terminal = nodes.at(-1)!;
+  const compiled = new Map<string, Compiled>();
+  const branches = [];
+  for (const route of routes(snapshot)) {
+    const inputs = files.filter(path => possible(route, path));
+    if (!inputs.length) continue;
+    const steps: Operation[] = [];
+    const resources: Resources = { brands: [], fonts: [] };
+    for (const node of route.nodes.slice(1)) {
+      let entry = compiled.get(node.id);
+      if (!entry) {
+        const assets: Resources = { brands: [], fonts: [] };
+        entry = { operation: await compile(node, assets), resources: assets };
+        compiled.set(node.id, entry);
+      }
+      steps.push(entry.operation);
+      resources.brands.push(...entry.resources.brands);
+      resources.fonts.push(...entry.resources.fonts);
+    }
+    branches.push({ route, inputs, steps, resources });
+  }
+  const brands = [...compiled.values()].flatMap(entry => entry.resources.brands);
+  const unique = [...new Set([...files, ...brands.flatMap(kit => kit.logo ? [kit.logo.path] : [])])];
+  const stamps = (await captureSources(unique)).map(result => {
+    if ("Err" in result) throw Error(result.Err);
+    return result.Ok;
+  });
   const specs: JobSpec[] = [];
   const items: PreviewItem[] = [];
-  const resources: Resources = { brands: [], fonts: [] };
-  if (terminal.kind === "export") {
-    const steps = [];
-    for (const node of nodes) steps.push(await compile(node, resources));
+  const reserved: Target[] = [];
+  for (const { route, inputs, steps, resources } of branches) {
+    const { nodes, edges } = route;
+    const terminal = nodes.at(-1)!;
+    const branch = terminal.kind === "export" ? terminal.settings.name : "Skip";
+    const estimate = nodes.flatMap((n, i) => n.kind === "condition" && n.settings.fact !== "type"
+      ? [n.settings.fact + " " + n.settings.operator + " " + n.settings.value + " → " + edges[i].port] : []).join(", ");
     const dependencies = [...new Set(resources.brands.flatMap(kit => kit.logo ? [kit.logo.path] : []))];
-    const unique = [...new Set([...files, ...dependencies])];
-    const stamps = (await captureSources(unique)).map(result => {
-      if ("Err" in result) throw Error(result.Err);
-      return result.Ok;
-    });
-    const targets = await invoke<Target[]>("workflow_targets", { paths: files, steps });
-    if (targets?.length !== files.length) throw Error("Could not verify destinations.");
+    const targets = terminal.kind === "export"
+      ? await invoke<Target[]>("workflow_targets", { paths: inputs, steps, reserved: [...reserved] }) : [];
+    if (terminal.kind === "export" && targets?.length !== inputs.length) throw Error("Could not verify destinations.");
+    reserved.push(...targets);
     const tool: ToolId = nodes.map(n => actions[n.kind].tool).filter(Boolean).at(-1) ?? "converter";
-    for (const [i, path] of files.entries()) {
+    const forks = nodes.filter(n => n.kind !== "input" && snapshot.edges.filter(e => e.from === n.id).length > 1);
+    for (const [i, path] of inputs.entries()) {
       const target = targets[i];
+      const skipped = terminal.kind === "skip" && !estimate;
+      items.push({ path, target: target?.target ?? "Skip", branch, skipped, estimate: estimate || undefined });
+      if (skipped) continue;
       const sources = stamps.filter(s => s.path === path || dependencies.includes(s.path));
-      const branch = terminal.settings.name;
-      specs.push({ label, branch, path, dependencies, sources, target: target.target, tool,
-        settings: { steps, ...resources, target }, execute, output });
-      items.push({ path, target: target.target, branch, skipped: false });
+      const sharedSteps = forks.map(n => key(path, n));
+      specs.push({ label, branch, path, dependencies, sources, target: target?.target ?? "Skip", tool, sharedSteps,
+        settings: { steps, route, ...resources, target, sources } satisfies Plan, execute, output });
     }
-  } else {
-    for (const path of files) items.push({ path, target: "Skip", branch: "Skip", skipped: true });
   }
-  const preview = { graph: snapshot, items, brands: structuredClone(resources.brands) };
-  const fingerprint = JSON.stringify([snapshot, files, items, resources.brands]);
-  previews.set(preview, { specs, current: () => fingerprint === JSON.stringify([graph, [...new Set(paths)], items, resources.brands])
+  const order = (a: {path: string}, b: {path: string}) => files.indexOf(a.path) - files.indexOf(b.path);
+  specs.sort(order);
+  items.sort(order);
+  const preview = { graph: snapshot, items, brands: structuredClone(brands) };
+  const fingerprint = JSON.stringify([snapshot, files, items, brands]);
+  previews.set(preview, { specs, current: () => fingerprint === JSON.stringify([graph, [...new Set(paths)], items, brands])
     && fingerprint === JSON.stringify([preview.graph, files, preview.items, preview.brands]) });
   return preview;
 }

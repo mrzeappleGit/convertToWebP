@@ -4,9 +4,9 @@ use std::{collections::HashMap, path::Path};
 
 #[derive(Deserialize)]
 pub struct Clip {
-    path: String,
-    start: u64,
-    end: u64,
+    pub(crate) path: String,
+    pub(crate) start: u64,
+    pub(crate) end: u64,
 }
 
 const FPS: u64 = 30;
@@ -17,6 +17,18 @@ fn even(value: f64) -> u32 {
 }
 
 fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<String, String> {
+    let file = stage_join(exe, clips, target, task)?;
+    let path = task.publish(file, target)?;
+    task.progress(1.);
+    Ok(path)
+}
+
+pub(crate) fn stage_join(
+    exe: &Path,
+    clips: &[Clip],
+    target: &Path,
+    task: &Job,
+) -> Result<tempfile::NamedTempFile, String> {
     if clips.is_empty() || clips.len() > MAX_CLIPS {
         return Err(format!("Choose 1 to {MAX_CLIPS} clips."));
     }
@@ -159,9 +171,7 @@ fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<S
         return Err("Could not verify the joined video. Check the selected ranges.".into());
     }
     task.check_sources()?;
-    let path = task.publish(file, target)?;
-    task.progress(1.);
-    Ok(path)
+    Ok(file)
 }
 
 #[tauri::command]

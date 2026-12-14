@@ -3,6 +3,8 @@ import { invoke } from "../invoke";
 import { presetOptions, type Options, type ToolOptions } from "./options";
 
 type Dimensions = { width: number; height: number };
+export type Fact = "type" | "width" | "height" | "bytes" | "duration";
+export type Media = "image" | "svg" | "video" | "audio" | "text";
 type Settings = {
   input: Record<string, never>;
   fit: Dimensions;
@@ -14,6 +16,13 @@ type Settings = {
   background: Pick<ToolOptions<"background">, "format">;
   svgopt: ToolOptions<"svgopt">;
   rename: ToolOptions<"renamer">;
+  condition: { fact: Fact; operator: "=" | "!=" | "<" | "<=" | ">" | ">="; value: string };
+  trim: { start: string; end: string };
+  video: ToolOptions<"video">;
+  audio: ToolOptions<"audioconvert">;
+  extract: ToolOptions<"audio">;
+  frame: ToolOptions<"thumbnail"> & { seconds: string };
+  captions: Pick<ToolOptions<"captions">, "language"> & { format: "srt" | "vtt" };
   export: { name: string; folder: string };
   skip: Record<string, never>;
 };
@@ -24,10 +33,12 @@ export type NodeSpec<K extends Kind = Kind> = {
 
 type Action<K extends Kind> = {
   title: string; hint: string; defaults: Settings[K]; tool?: ToolId;
-  input?: "image" | "svg"; output?: "image" | "svg";
+  input?: Media | "media"; output?: Media;
 };
 export const actions: { [K in Kind]: Action<K> } = {
-  input: { title: "Input", hint: "Select images or SVGs for this run.", defaults: {} },
+  input: { title: "Input", hint: "Select images, SVGs, video or audio for this run.", defaults: {} },
+  condition: { title: "Condition", hint: "Test the current result. Use comma-separated file extensions, bytes, pixels or seconds. Unavailable facts stop the branch.",
+    defaults: { fact: "type", operator: "=", value: "jpg,jpeg,png,webp" } },
   fit: { title: "Fit within", hint: "Shrink to fit the box without stretching. Outputs PNG.", input: "image", output: "image",
     defaults: { width: 1920, height: 1920 } },
   resize: { title: "Resize", hint: "Stretch to exact dimensions. Outputs PNG.", input: "image", output: "image",
@@ -50,6 +61,18 @@ export const actions: { [K in Kind]: Action<K> } = {
     tool: "svgopt", input: "svg", output: "svg", defaults: { precision: 3, removeMetadata: false } },
   rename: { title: "Rename copy", hint: "Change the output name only.", tool: "renamer",
     defaults: { prefix: "", suffix: "", slug: false, caseMode: "original" } },
+  trim: { title: "Trim clip", hint: "Local FFmpeg · One fixed range of 34 ms to 24 hours. MP4 at 30 fps with stereo audio.",
+    input: "video", output: "video", defaults: { start: "0", end: "" } },
+  video: { title: "Convert video", hint: "Local FFmpeg · MP4 or WebM with a supported encoder.", tool: "video",
+    input: "video", output: "video", defaults: { fmt: "mp4", vc: "H.264", ac: "AAC", crf: 23, res: "original" } },
+  audio: { title: "Convert audio", hint: "Local FFmpeg · An audio file and a supported encoder.", tool: "audioconvert",
+    input: "audio", output: "audio", defaults: { format: "mp3", sampleRate: 44100, channels: 2, bitrate: 128 } },
+  extract: { title: "Extract audio", hint: "Local FFmpeg · Video with a readable audio track.", tool: "audio",
+    input: "video", output: "audio", defaults: { format: "mp3", bitrate: 192 } },
+  frame: { title: "Extract frame", hint: "Local FFmpeg · Enter a time within the video.", tool: "thumbnail",
+    input: "video", output: "image", defaults: { format: "png", seconds: "" } },
+  captions: { title: "Generate captions", hint: "Requires local FFmpeg, a speech track up to 24 hours and the Automatic Captions model.",
+    tool: "captions", input: "media", output: "text", defaults: { language: "", format: "srt" } },
   export: { title: "Export", hint: "Save a new copy in an existing folder.", defaults: { name: "Output", folder: "" } },
   skip: { title: "Skip", hint: "End this path without writing a file.", defaults: {} },
 };
@@ -58,9 +81,17 @@ export function createNode<K extends Kind>(kind: K, settings?: Partial<Settings[
   return { id: crypto.randomUUID(), kind, settings: { ...actions[kind].defaults, ...settings } } as NodeSpec<K>;
 }
 
-export async function checkBackgroundModel() {
-  const model = await invoke<{ installed: boolean; corrupt: boolean }>("model_status", { id: "background" });
-  if (!model?.installed || model.corrupt) throw Error("Unavailable. Install Background Remover under Optional models.");
+export function label(node: NodeSpec) {
+  if (node.kind === "condition") return [node.settings.fact, node.settings.operator, node.settings.value].join(" ");
+  if (node.kind === "export") return "Export · " + node.settings.name;
+  return actions[node.kind].title;
+}
+
+export async function checkModel(kind: "background" | "captions") {
+  const id = kind === "background" ? "background" : "speech";
+  const model = await invoke<{ installed: boolean; corrupt: boolean }>("model_status", { id });
+  const name = kind === "background" ? "Background Remover" : "Automatic Captions";
+  if (!model?.installed || model.corrupt) throw Error("Unavailable. Install " + name + " under Optional models.");
 }
 
 export function applyPreset(node: NodeSpec, options: Options): NodeSpec {
@@ -75,6 +106,26 @@ export function checkSettings(node: NodeSpec) {
   const action = actions[node.kind];
   if (action.tool) presetOptions(action.tool, node.settings);
   switch (node.kind) {
+    case "condition": {
+      const { fact, operator, value } = node.settings;
+      if (fact === "type") {
+        if (!["=", "!="].includes(operator) || value.length > 512 || !value.split(",").every(s => /^[a-z0-9]{1,16}$/i.test(s.trim())))
+          throw Error("Enter file extensions separated by commas.");
+      } else if (!["width", "height", "duration", "bytes"].includes(fact) || !["=", "!=", "<", "<=", ">", ">="].includes(operator)
+          || !/^\d+(\.\d+)?$/.test(value) || +value > Number.MAX_SAFE_INTEGER || (fact !== "duration" && !Number.isInteger(+value)))
+        throw Error("Choose a fact, comparison and nonnegative value.");
+      break;
+    }
+    case "trim": case "frame": {
+      const times = node.kind === "trim" ? [node.settings.start, node.settings.end] : [node.settings.seconds];
+      const length = Math.round(+times[1] * 1000) - Math.round(+times[0] * 1000);
+      if (!times.every(t => /^\d{1,9}(\.\d{1,3})?$/.test(t)) || (node.kind === "trim" && (length < 34 || length > 86400000)))
+        throw Error("Enter valid times in seconds, with up to three decimal places.");
+      break;
+    }
+    case "captions":
+      if (!["srt", "vtt"].includes(node.settings.format)) throw Error("Choose SRT or VTT.");
+      break;
     case "fit": case "resize": case "crop": {
       const { width, height } = node.settings;
       if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 8192) || width * height > 16_777_216)

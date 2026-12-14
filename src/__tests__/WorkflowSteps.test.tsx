@@ -79,6 +79,9 @@ describe("WorkflowSteps · Workflow Builder and Steps", () => {
     const [{ graph: reopened }] = await listWorkflows();
     expect(reopened.nodes[2].settings).toMatchObject({ quality: 82 });
     const next = await previewRun(reopened, [path]);
+    const plans = calls.mock.calls.filter(([cmd]) => cmd === "workflow_targets").map(([, args]) => args?.steps);
+    expect(plans).toHaveLength(2);
+    expect(plans[1]).toEqual(plans[0]);
     expect(next.items).toEqual(first.items);
     expect(next.items[0].target).toBe(target);
     expect(calls).not.toHaveBeenCalledWith("queue_begin", expect.anything());
@@ -88,6 +91,20 @@ describe("WorkflowSteps · Workflow Builder and Steps", () => {
     expect(calls).toHaveBeenCalledWith("workflow_step", expect.objectContaining({
       step: expect.objectContaining({ kind: "convert", quality: 82 }),
     }));
+  });
+
+  it("repairs invalid inactive image fields when changing size mode", async () => {
+    render(<SessionProvider><WorkflowBuilder /></SessionProvider>);
+    await waitFor(() => expect(button("New")).toBeEnabled());
+    change("Action", "convert");
+    click("Add step");
+    change("Quality", "101");
+    change("Size mode", "target");
+    expect(screen.queryByText(/quality setting/)).toBeNull();
+    change("Target size", "");
+    change("Size mode", "quality");
+    expect(screen.queryByText(/targetSize setting/)).toBeNull();
+    expect(screen.getByLabelText("Quality")).toHaveValue(82);
   });
 
   it("blocks missing prerequisites before queue submission", async () => {

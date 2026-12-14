@@ -4,15 +4,20 @@ import type { Options } from "./options";
 
 export type SourceStamp = { path: string; identity: string; size: string; modified: string };
 type StampResult = { Ok: SourceStamp } | { Err: string };
+type SharedStep = { remaining: number; value?: unknown; release?(): Promise<void> };
 export type JobContext = {
   job: string; path: string; target: string; signal: AbortSignal;
   progress(value: number): void;
   /** Await before each additional operation in a multi-step branch. */
   checkpoint(): Promise<void>;
+  shared?: Map<string, SharedStep>;
+  skip?(): void;
 };
 export type JobSpec = {
   label: string; path: string; dependencies?: string[]; target: string;
   branch?: string; tool?: ToolId; settings: Options;
+  /** Stable dependency keys, counted per attempt, including failed-only retries. */
+  sharedSteps?: string[];
   /** Optional pre-approved stamps, e.g. at workflow preview or editor load. */
   sources?: SourceStamp[];
   /** Pass the job ID through runCreative or document IPC. Never capture an editor in this callback. */
@@ -27,7 +32,7 @@ type Observer = {
   progress?(index: number, fraction: number, job: string): void;
   settle?(index: number, outcome: Outcome): void;
 };
-type State = "Pending" | "Running" | "Canceling" | "Canceled" | "Failed" | "Completed";
+type State = "Pending" | "Running" | "Canceling" | "Canceled" | "Failed" | "Completed" | "Skipped";
 type Entry = Pick<JobSpec, "path" | "target" | "branch" | "tool" | "editorOnly"> & {
   id: string; paths: string[]; progress: number; state: State; output?: string; error?: string;
   spec?: JobSpec; retried?: boolean; stop?: AbortController;
@@ -36,6 +41,7 @@ type Lineage = { capture?: Promise<void> };
 type Run = { id: string; lineage: Lineage; label: string; jobs: Entry[] };
 type Work = {
   run: Run; controller: AbortController;
+  shared: Map<string, SharedStep>; cleanup: Promise<void>[];
   observer: Observer; results: Outcome[]; done: Promise<Outcome[]>; resolve: (results: Outcome[]) => void;
 };
 
@@ -126,7 +132,11 @@ export function submit(jobs: JobSpec[], observer: Observer = {}, signal?: AbortS
   run.lineage.capture = Promise.all([run.lineage.capture, capture(run)]).then(() => {});
   let resolve!: Work["resolve"];
   const done = new Promise<Outcome[]>(ok => { resolve = ok; });
-  const item: Work = { run, controller: new AbortController(), observer, results: [], done, resolve };
+  const shared = new Map<string, SharedStep>();
+  for (const job of jobs) for (const key of job.sharedSteps ?? []) {
+    shared.set(key, { remaining: (shared.get(key)?.remaining ?? 0) + 1 });
+  }
+  const item: Work = { run, controller: new AbortController(), observer, results: [], done, resolve, shared, cleanup: [] };
   const abort = () => { void cancelRun(run.id); };
   signal?.addEventListener("abort", abort, { once: true });
   void done.then(() => signal?.removeEventListener("abort", abort));
@@ -157,7 +167,14 @@ function invalidate(run: Run, invalid: string[], error: string) {
 }
 
 function finish(item: Work, entry: Entry, index: number, result: Outcome, notify = true) {
-  entry.state = result.canceled ? "Canceled" : result.error ? "Failed" : "Completed";
+  entry.state = result.canceled ? "Canceled" : result.error ? "Failed" : result.skipped ? "Skipped" : "Completed";
+  for (const key of entry.spec?.sharedSteps ?? []) {
+    const resource = item.shared.get(key)!;
+    if (--resource.remaining === 0) {
+      item.shared.delete(key);
+      if (resource.release) item.cleanup.push(resource.release().catch(console.error));
+    }
+  }
   entry.error = result.error;
   if (entry.state === "Completed") entry.progress = 1;
   // Retain executable settings only for recoverable failures. Drop media and editor callbacks.
@@ -167,7 +184,7 @@ function finish(item: Work, entry: Entry, index: number, result: Outcome, notify
   item.observer.settle?.(index, result);
   if (!item.run.jobs.some(pending)) {
     work.delete(item.run.id);
-    item.resolve(item.results);
+    void Promise.all(item.cleanup).then(() => item.resolve(item.results));
   }
   if (notify) changed();
 }
@@ -234,10 +251,12 @@ async function perform(item: Work, entry: Entry, index: number) {
     begun = true;
     await checkpoint(signal, item.run.lineage);
     signal.throwIfAborted();
-    const value = await spec.execute({ job, path, target, signal, progress, checkpoint: () => checkpoint(signal, item.run.lineage) },
+    let skipped = false;
+    const value = await spec.execute({ job, path, target, signal, progress, shared: item.shared, skip: () => { skipped = true; },
+      checkpoint: () => checkpoint(signal, item.run.lineage) },
       structuredClone(spec.settings));
     entry.output = spec.output?.(value);
-    outcome = { value };
+    outcome = skipped ? { skipped } : { value };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (!entry.error && message.endsWith("Start a fresh run.")) {

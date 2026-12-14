@@ -1,9 +1,10 @@
 //! Native operations only see pinned inputs, a private intermediate and the
 //! approved destination. No editable graph or user-supplied scratch path crosses IPC.
 use crate::{
-    background,
+    audio_convert::{self, AudioOptions, EXTENSIONS as AUDIO},
+    background, captions,
     jobs::Job,
-    metadata, queue,
+    media, metadata, models, queue, trim,
     variants::Variant,
     watermark::{Mark, WatermarkOptions},
 };
@@ -12,14 +13,23 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tauri::{async_runtime::spawn_blocking, AppHandle};
 use tempfile::NamedTempFile;
 
 type Result<T> = std::result::Result<T, String>;
 const PHOTOS: &[&str] = &["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
+const VIDEO: &[&str] = &["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
+fn supported(ext: &str) -> bool {
+    ext == "svg" || PHOTOS.contains(&ext) || VIDEO.contains(&ext) || AUDIO.contains(&ext)
+}
+
+fn unicode(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| "Choose a Unicode path.".into())
+}
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -49,7 +59,7 @@ pub(crate) async fn workflow_files(
                     continue;
                 }
                 let ext = extension(&entry.path());
-                if ext == "svg" || PHOTOS.contains(&ext.as_str()) {
+                if supported(&ext) {
                     items.push(entry.path());
                     if items.len() > 500 {
                         return Err("Split this folder into selections of up to 500 files.".into());
@@ -58,19 +68,19 @@ pub(crate) async fn workflow_files(
             }
             items.sort();
             if items.is_empty() {
-                return Err("No supported images or SVGs in this folder.".into());
+                return Err("No supported images, SVGs, video or audio in this folder.".into());
             }
             Ok(items)
         })
         .await
         .map_err(error)?;
     }
-    let types = [PHOTOS, &["svg"]].concat();
+    let types = [PHOTOS, &["svg"], VIDEO, AUDIO].concat();
     Ok(app
         .dialog()
         .file()
         .set_title("Choose workflow files")
-        .add_filter("Images and SVG", &types)
+        .add_filter("Images, SVG, video and audio", &types)
         .blocking_pick_files()
         .unwrap_or_default()
         .into_iter()
@@ -86,6 +96,35 @@ pub(crate) async fn workflow_files(
     deny_unknown_fields
 )]
 pub(crate) enum Step {
+    Condition {
+        fact: String,
+    },
+    Trim {
+        start: u64,
+        end: u64,
+    },
+    Video {
+        fmt: String,
+        vc: String,
+        ac: String,
+        crf: u32,
+        res: String,
+    },
+    Audio {
+        options: AudioOptions,
+    },
+    Extract {
+        format: String,
+        bitrate: u32,
+    },
+    Frame {
+        format: String,
+        seconds: f64,
+    },
+    Captions {
+        language: String,
+        format: String,
+    },
     Fit {
         width: u32,
         height: u32,
@@ -194,20 +233,132 @@ fn numbered(name: &Path, number: u32) -> Result<PathBuf> {
 }
 
 impl Step {
+    fn needs_media(&self) -> bool {
+        matches!(
+            self,
+            Self::Trim { .. }
+                | Self::Video { .. }
+                | Self::Audio { .. }
+                | Self::Extract { .. }
+                | Self::Frame { .. }
+                | Self::Captions { .. }
+        )
+    }
+
+    fn encoders(&self) -> Result<Vec<&'static str>> {
+        Ok(match self {
+            Self::Video {
+                fmt,
+                vc,
+                ac,
+                crf,
+                res,
+            } => {
+                if *crf > 51 || !matches!(res.as_str(), "original" | "1080" | "720" | "480") {
+                    return Err("Invalid CRF or resolution.".into());
+                }
+                let video = match (fmt.as_str(), vc.as_str()) {
+                    ("mp4", "H.264") => "libx264",
+                    ("mp4", "H.265 (HEVC)") => "libx265",
+                    ("webm", "VP9") => "libvpx-vp9",
+                    _ => return Err("Invalid video codec for this container.".into()),
+                };
+                let audio = match ac.as_str() {
+                    "AAC" if fmt == "mp4" => "aac",
+                    "Opus" => "libopus",
+                    _ => return Err("Invalid audio codec for this container.".into()),
+                };
+                vec![video, audio]
+            }
+            Self::Trim { .. } => vec!["libx264", "aac"],
+            Self::Extract { format, bitrate } => vec![match format.as_str() {
+                "mp3" if matches!(bitrate, 96 | 128 | 160 | 192 | 256 | 320) => "libmp3lame",
+                "wav" => "pcm_s16le",
+                "flac" => "flac",
+                _ => return Err("Invalid audio extraction settings.".into()),
+            }],
+            Self::Frame { format, .. } => vec![match format.as_str() {
+                "png" => "png",
+                "jpg" => "mjpeg",
+                _ => return Err("Choose PNG or JPEG.".into()),
+            }],
+            Self::Audio { options } => {
+                options.validate(&[options.format])?;
+                vec![options.format.encoder()]
+            }
+            Self::Captions { .. } => vec!["pcm_f32le"],
+            _ => vec![],
+        })
+    }
+
     // Pure validation and filename calculation shared by preview and execution.
     fn output_name(&self, name: &Path) -> Result<PathBuf> {
         let ext = extension(name);
         let mut output = name.to_owned();
         if !matches!(
             self,
-            Self::Svgopt { .. } | Self::Rename { .. } | Self::Export { .. }
-        ) && !PHOTOS.contains(&ext.as_str())
+            Self::Svgopt { .. }
+                | Self::Rename { .. }
+                | Self::Export { .. }
+                | Self::Condition { .. }
+        ) && !self.needs_media()
+            && !PHOTOS.contains(&ext.as_str())
         {
             return Err(format!(
                 "Expected a raster photo before this operation. Received {ext}."
             ));
         }
         match self {
+            Self::Condition { fact } => match fact.as_str() {
+                "type" | "bytes" => (),
+                "width" | "height"
+                    if PHOTOS.contains(&ext.as_str()) || VIDEO.contains(&ext.as_str()) =>
+                {
+                    ()
+                }
+                "duration" if VIDEO.contains(&ext.as_str()) || AUDIO.contains(&ext.as_str()) => (),
+                _ => return Err(format!("{fact} is unavailable for {ext} files.")),
+            },
+            Self::Trim { .. } | Self::Video { .. } | Self::Extract { .. } | Self::Frame { .. } => {
+                if !VIDEO.contains(&ext.as_str()) {
+                    return Err("Choose a video before this operation.".into());
+                }
+                self.encoders()?;
+                let next = match self {
+                    Self::Trim { start, end }
+                        if (34..=86_400_000).contains(&end.saturating_sub(*start)) =>
+                    {
+                        "mp4"
+                    }
+                    Self::Video { fmt, .. } => fmt,
+                    Self::Extract { format, .. } => format,
+                    Self::Frame { format, seconds } if seconds.is_finite() && *seconds >= 0. => {
+                        format
+                    }
+                    _ => return Err("Invalid clip range or frame time.".into()),
+                };
+                output.set_extension(next);
+            }
+            Self::Audio { options } => {
+                if !AUDIO.contains(&ext.as_str()) {
+                    return Err("Choose audio or extract audio from a video first.".into());
+                }
+                self.encoders()?;
+                output.set_extension(match options.format {
+                    audio_convert::Format::Aac => "aac",
+                    other => other.muxer(),
+                });
+            }
+            Self::Captions { language, format } => {
+                if !(AUDIO.contains(&ext.as_str()) || VIDEO.contains(&ext.as_str()))
+                    || !matches!(format.as_str(), "srt" | "vtt")
+                    || (!language.is_empty()
+                        && (language.contains('\0') || whisper_rs::get_lang_id(language).is_none()))
+                {
+                    return Err("Choose a media file, speech language and SRT or VTT.".into());
+                }
+                output.set_extension(format);
+            }
             Self::Fit { width, height }
             | Self::Resize { width, height }
             | Self::Crop { width, height } => {
@@ -323,7 +474,64 @@ impl Step {
     }
 }
 
+#[cfg(test)]
 fn targets(paths: &[PathBuf], steps: &[Step]) -> Result<Vec<Target>> {
+    plan(paths, steps, &mut HashSet::new(), None)
+}
+
+fn target_key(root: &Path, name: &Path) -> String {
+    root.join(name).to_string_lossy().to_lowercase()
+}
+
+fn ffmpeg(exe: Option<&Path>) -> Result<&Path> {
+    exe.ok_or_else(|| "Local FFmpeg is unavailable.".into())
+}
+
+// Probe inputs once per path. A trim produces a stereo track (silence when
+// needed) and a frame-rounded duration. Recheck against actual stages at run time.
+fn check_media(exe: &Path, source: &Path, steps: &[Step]) -> Result<()> {
+    let ext = extension(source);
+    let (mut duration, mut audio) = if VIDEO.contains(&ext.as_str()) {
+        let info = media::inspect(exe, unicode(source)?)?;
+        (info.duration, info.has_audio)
+    } else if AUDIO.contains(&ext.as_str()) {
+        (audio_convert::probe(exe, source)?.duration, true)
+    } else {
+        return Err("Choose a video or audio file.".into());
+    };
+    for step in steps {
+        match step {
+            Step::Trim { start, end } => {
+                if *end > (duration * 1000.).round() as u64 || *start >= *end {
+                    return Err("Trim range exceeds the clip duration.".into());
+                }
+                duration = ((end - start) as f64 * 0.03).round() / 30.;
+                audio = true;
+            }
+            Step::Frame { seconds, .. } if !(0.0..=duration).contains(seconds) => {
+                return Err("Choose a time within the clip.".into())
+            }
+            Step::Extract { .. } | Step::Captions { .. } if !audio => {
+                return Err("No readable audio track.".into())
+            }
+            Step::Captions { .. } if duration <= 0. || duration > 86400. => {
+                return Err("Choose media with a known duration up to 24 hours.".into())
+            }
+            Step::Condition { fact } if fact == "duration" && duration <= 0. => {
+                return Err("Duration is unavailable.".into())
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
+fn plan(
+    paths: &[PathBuf],
+    steps: &[Step],
+    reserved: &mut HashSet<String>,
+    exe: Option<&Path>,
+) -> Result<Vec<Target>> {
     let Some((Step::Export { folder, .. }, middle)) = steps.split_last() else {
         return Err("Missing export.".into());
     };
@@ -335,7 +543,24 @@ fn targets(paths: &[PathBuf], steps: &[Step]) -> Result<Vec<Target>> {
         return Err("Invalid workflow path or batch size.".into());
     }
     let resolved = root(folder)?;
-    let mut reserved = HashSet::new();
+    let media_step = steps.iter().any(Step::needs_media);
+    if media_step {
+        let list = media::ffmpeg_command(ffmpeg(exe)?)
+            .arg("-encoders")
+            .output()
+            .map_err(error)?;
+        let encoders = String::from_utf8_lossy(&list.stdout);
+        for step in middle {
+            for codec in step.encoders()? {
+                if !encoders
+                    .lines()
+                    .any(|s| s.split_whitespace().nth(1) == Some(codec))
+                {
+                    return Err(format!("Local FFmpeg lacks the {codec} encoder."));
+                }
+            }
+        }
+    }
     paths
         .iter()
         .map(|source| {
@@ -343,9 +568,13 @@ fn targets(paths: &[PathBuf], steps: &[Step]) -> Result<Vec<Target>> {
             for step in steps {
                 name = step.output_name(&name)?;
             }
+            if media_step || needs_probe(source, steps) {
+                check_media(ffmpeg(exe)?, source, steps)?;
+            }
             for number in 1..=100_000 {
-                let target = folder.join(numbered(&name, number)?);
-                let key = target.to_string_lossy().to_lowercase();
+                let candidate = numbered(&name, number)?;
+                let target = folder.join(&candidate);
+                let key = target_key(&resolved, &candidate);
                 if reserved.contains(&key) {
                     continue;
                 }
@@ -366,35 +595,70 @@ fn targets(paths: &[PathBuf], steps: &[Step]) -> Result<Vec<Target>> {
         .collect()
 }
 
+fn needs_probe(source: &Path, steps: &[Step]) -> bool {
+    let ext = extension(source);
+    (VIDEO.contains(&ext.as_str()) || AUDIO.contains(&ext.as_str()))
+        && steps.iter().any(
+            |s| matches!(s, Step::Condition {fact} if !matches!(fact.as_str(), "type" | "bytes")),
+        )
+}
+
 #[tauri::command]
-pub(crate) async fn workflow_targets(paths: Vec<PathBuf>, steps: Vec<Step>) -> Result<Vec<Target>> {
-    spawn_blocking(move || targets(&paths, &steps))
-        .await
-        .map_err(error)?
+pub(crate) async fn workflow_targets(
+    app: AppHandle,
+    paths: Vec<PathBuf>,
+    steps: Vec<Step>,
+    reserved: Option<Vec<Target>>,
+) -> Result<Vec<Target>> {
+    spawn_blocking(move || {
+        let exe = (steps.iter().any(Step::needs_media)
+            || paths.iter().any(|p| needs_probe(p, &steps)))
+        .then(|| crate::find_ffmpeg(&app))
+        .transpose()?;
+        let mut names = HashSet::new();
+        for target in reserved.unwrap_or_default() {
+            names.insert(target_key(
+                &target.root,
+                Path::new(target.target.file_name().ok_or("Missing reserved name.")?),
+            ));
+        }
+        plan(&paths, &steps, &mut names, exe.as_deref())
+    })
+    .await
+    .map_err(error)?
+}
+
+#[derive(Default, Serialize)]
+struct Facts {
+    #[serde(rename = "type")]
+    extension: String,
+    bytes: u64,
+    width: Option<u32>,
+    height: Option<u32>,
+    duration: Option<f64>,
 }
 
 #[derive(Default, Serialize)]
 pub(crate) struct ResultInfo {
+    facts: Option<Facts>,
     output: Option<String>,
     retained: Vec<String>,
     removed: Vec<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Stage {
     source: PathBuf,
     name: PathBuf,
-    file: Option<NamedTempFile>,
+    file: Option<Arc<NamedTempFile>>,
 }
 
 impl Stage {
     fn new(source: &Path) -> Result<Self> {
         let ext = extension(source);
-        if !source.is_absolute()
-            || !source.is_file()
-            || !(ext == "svg" || PHOTOS.contains(&ext.as_str()))
-        {
+        if !source.is_absolute() || !source.is_file() || !supported(&ext) {
             return Err(format!(
-                "Choose a supported photo or SVG. Check {}.",
+                "Choose a supported image, SVG, audio or video. Check {}.",
                 source.display()
             ));
         }
@@ -406,6 +670,46 @@ impl Stage {
         })
     }
 
+    fn path(&self) -> &Path {
+        self.file
+            .as_ref()
+            .map_or(self.source.as_path(), |f| f.path())
+    }
+
+    fn facts(&self, fact: &str, exe: Option<&Path>) -> Result<Facts> {
+        let path = self.path();
+        let ext = extension(&self.name);
+        let mut result = Facts {
+            extension: ext.clone(),
+            bytes: fs::metadata(path).map_err(error)?.len(),
+            ..Default::default()
+        };
+        match fact {
+            "type" | "bytes" => (),
+            "width" | "height" if PHOTOS.contains(&ext.as_str()) => {
+                let (w, h) = background::read(path)?.pixels.dimensions();
+                result.width = Some(w);
+                result.height = Some(h);
+            }
+            "width" | "height" | "duration" if VIDEO.contains(&ext.as_str()) => {
+                let info = media::inspect(ffmpeg(exe)?, unicode(path)?)?;
+                result.width = Some(info.width);
+                result.height = Some(info.height);
+                result.duration = Some(info.duration);
+            }
+            "duration" if AUDIO.contains(&ext.as_str()) => {
+                let duration = audio_convert::probe(ffmpeg(exe)?, path)?.duration;
+                if duration <= 0. {
+                    return Err("Duration is unavailable.".into());
+                }
+                result.duration = Some(duration);
+            }
+            _ => return Err(format!("{fact} is unavailable for {ext} files.")),
+        }
+        Ok(result)
+    }
+
+    #[cfg(test)]
     fn apply(
         &mut self,
         step: &Step,
@@ -413,15 +717,111 @@ impl Stage {
         svg: Option<String>,
         job: &Job,
     ) -> Result<ResultInfo> {
+        self.apply_with(step, Some(target), svg, job, None)
+    }
+
+    fn apply_with(
+        &mut self,
+        step: &Step,
+        target: Option<&Target>,
+        svg: Option<String>,
+        job: &Job,
+        exe: Option<&Path>,
+    ) -> Result<ResultInfo> {
         job.check_sources()?;
         let name = step.output_name(&self.name)?;
-        let path = self
-            .file
-            .as_ref()
-            .map_or(self.source.as_path(), |f| f.path());
+        let path = self.path();
         let mut info = ResultInfo::default();
         let stage = match step {
+            Step::Condition { fact } => {
+                info.facts = Some(self.facts(fact, exe)?);
+                return Ok(info);
+            }
+            Step::Trim { start, end } => {
+                let clip = trim::Clip {
+                    path: unicode(path)?.into(),
+                    start: *start,
+                    end: *end,
+                };
+                trim::stage_join(
+                    ffmpeg(exe)?,
+                    &[clip],
+                    &std::env::temp_dir().join(&name),
+                    job,
+                )?
+            }
+            Step::Audio { options } => audio_convert::stage_audio(
+                ffmpeg(exe)?,
+                path,
+                options,
+                &std::env::temp_dir().join(&name),
+                job,
+            )?,
+            Step::Extract { format, bitrate } => media::stage_audio(
+                ffmpeg(exe)?,
+                unicode(path)?,
+                format,
+                *bitrate,
+                &std::env::temp_dir().join(&name),
+                job,
+            )?,
+            Step::Video { fmt, crf, res, .. } => {
+                let exe = ffmpeg(exe)?;
+                let input = media::inspect(exe, unicode(path)?)?;
+                let codecs = step.encoders()?;
+                let mut cmd = media::ffmpeg_command(exe);
+                cmd.args(["-xerror", "-abort_on", "empty_output_stream", "-i"])
+                    .arg(path)
+                    .args([
+                        "-map",
+                        "0:V:0",
+                        "-map",
+                        "0:a:0?",
+                        "-c:v",
+                        codecs[0],
+                        "-c:a",
+                        codecs[1],
+                        "-crf",
+                        &crf.to_string(),
+                    ]);
+                if res != "original" {
+                    cmd.args(["-vf", &format!("scale=-2:{res}")]);
+                }
+                let file = NamedTempFile::new().map_err(error)?;
+                media::encode_job(cmd.args(["-f", fmt]), &file, job, input.duration)?;
+                let actual = media::inspect(exe, unicode(file.path())?)?;
+                if input.has_audio != actual.has_audio
+                    || (res == "original"
+                        && (input.width, input.height) != (actual.width, actual.height))
+                    || (res != "original" && actual.height.to_string() != *res)
+                {
+                    return Err("Could not verify converted video dimensions or audio.".into());
+                }
+                file
+            }
+            Step::Frame { seconds, format } => {
+                let bytes = media::capture(ffmpeg(exe)?, unicode(path)?, *seconds, format, false)?;
+                let mut file = NamedTempFile::new().map_err(error)?;
+                file.write_all(&bytes).map_err(error)?;
+                file
+            }
+            Step::Captions { language, format } => {
+                let model = models::acquire("speech")?;
+                job.check_sources()?;
+                let cues = captions::recognize(
+                    ffmpeg(exe)?,
+                    unicode(path)?,
+                    (!language.is_empty()).then_some(language.as_str()),
+                    job,
+                    &model,
+                )?;
+                let mut file = NamedTempFile::new().map_err(error)?;
+                file.write_all(captions::subtitles(&cues, format)?.as_bytes())
+                    .map_err(error)?;
+                file
+            }
             Step::Export { folder, .. } => {
+                let target = target.ok_or("Missing destination.")?;
                 let expected = folder.join(numbered(&name, target.number)?);
                 if target.number == 0
                     || target.number > 100_000
@@ -432,7 +832,17 @@ impl Stage {
                 }
                 let mut file = NamedTempFile::new_in(folder).map_err(error)?;
                 let mut reader = fs::File::open(path).map_err(error)?;
-                std::io::copy(&mut reader, &mut file).map_err(error)?;
+                // A media export can be several gigabytes. Check cancellation
+                // between chunks instead of blocking quit on the entire copy.
+                let mut buffer = vec![0; 1024 * 1024];
+                loop {
+                    job.check()?;
+                    let len = reader.read(&mut buffer).map_err(error)?;
+                    if len == 0 {
+                        break;
+                    }
+                    file.write_all(&buffer[..len]).map_err(error)?;
+                }
                 if root(folder)? != target.root {
                     return Err("Destination changed. Preview again.".into());
                 }
@@ -520,20 +930,23 @@ impl Stage {
             }
         };
         job.check_sources()?;
-        self.file = Some(stage);
+        self.file = Some(Arc::new(stage));
         self.name = name;
         Ok(info)
     }
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn workflow_step(
     app: AppHandle,
     job: String,
     path: PathBuf,
     step: Step,
-    target: Target,
+    target: Option<Target>,
     svg: Option<String>,
+    restore: Option<String>,
+    share: Option<String>,
 ) -> Result<ResultInfo> {
     let task = Job::start(&app, job.clone())?;
     spawn_blocking(move || {
@@ -548,15 +961,41 @@ pub(crate) async fn workflow_step(
         {
             queue::workflow(&job, path)?;
         }
-        let mut stage = slot.lock().map_err(|_| "Workflow step interrupted.")?;
-        if stage.is_none() {
-            *stage = Some(Stage::new(&path)?);
+        // Never hold multiple leases at once. Branches clone a read-only
+        // file handle and replace their own stage on the next transformation.
+        let restored = if let Some(snapshot) = restore {
+            let previous = queue::workflow(&snapshot, &path)?;
+            let state = previous.lock().map_err(|_| "Workflow step interrupted.")?;
+            Some(state.clone().ok_or("Shared stage expired.")?)
+        } else {
+            None
+        };
+        let shared = share.map(|id| queue::workflow(&id, &path)).transpose()?;
+        let mut state = slot.lock().map_err(|_| "Workflow step interrupted.")?;
+        if restored.is_some() {
+            *state = restored;
         }
-        let stage = stage.as_mut().unwrap();
+        if state.is_none() {
+            *state = Some(Stage::new(&path)?);
+        }
+        let stage = state.as_mut().unwrap();
         if stage.source != path {
             return Err("Workflow input changed.".into());
         }
-        stage.apply(&step, &target, svg, &task)
+        let exe = (step.needs_media() || needs_probe(&stage.name, std::slice::from_ref(&step)))
+            .then(|| crate::find_ffmpeg(&app))
+            .transpose()?;
+        let result = stage.apply_with(&step, target.as_ref(), svg, &task, exe.as_deref())?;
+        if let Some(shared) = shared {
+            let snapshot = stage.clone();
+            drop(state);
+            let mut dest = shared.lock().map_err(|_| "Workflow step interrupted.")?;
+            if dest.is_some() {
+                return Err("Shared stage already exists.".into());
+            }
+            *dest = Some(snapshot);
+        }
+        Ok(result)
     })
     .await
     .map_err(error)?
@@ -566,6 +1005,131 @@ pub(crate) async fn workflow_step(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn workflow_current_facts_shared_stage_and_reserved_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("photo.png");
+        image::RgbaImage::new(64, 32).save(&source).unwrap();
+        let steps: Vec<Step> = serde_json::from_value(json!([
+            {"kind":"resize","width":24,"height":12},
+            {"kind":"condition","fact":"width"},
+            {"kind":"export","folder":dir.path(),"name":"Proof"}
+        ]))
+        .unwrap();
+        let mut reserved = HashSet::new();
+        let target = plan(&[source.clone()], &steps, &mut reserved, None)
+            .unwrap()
+            .remove(0);
+        let next = plan(&[source.clone()], &steps, &mut reserved, None)
+            .unwrap()
+            .remove(0);
+        assert_ne!(target.target, next.target);
+        let job = Job::test("facts");
+        let mut stage = Stage::new(&source).unwrap();
+        stage.apply(&steps[0], &target, None, &job).unwrap();
+        let sibling = stage.clone();
+        let temporary = stage.file.as_ref().unwrap().path().to_owned();
+        let result = stage.apply(&steps[1], &target, None, &job).unwrap();
+        assert_eq!(result.facts.unwrap().width, Some(24));
+        assert_eq!(
+            stage.facts("bytes", None).unwrap().bytes,
+            fs::metadata(&temporary).unwrap().len()
+        );
+        assert!(stage.facts("duration", None).is_err());
+        drop(stage);
+        assert!(temporary.exists());
+        drop(sibling);
+        assert!(!temporary.exists());
+    }
+
+    #[test]
+    fn workflow_media_oriented_frame_trim_video_extract_and_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/ffmpeg.exe");
+        let exe = if exe.is_file() {
+            exe.as_path()
+        } else {
+            Path::new("ffmpeg")
+        };
+        let clip = dir.path().join("clip.mp4");
+        let source = dir.path().join("rotated.mp4");
+        assert!(crate::media::ffmpeg_command(exe)
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=160x120:rate=30:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=2",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac"
+            ])
+            .arg(&clip)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        let mut rotate = media::ffmpeg_command(exe);
+        let help = media::ffmpeg_command(exe)
+            .args(["-h", "full"])
+            .output()
+            .unwrap();
+        if String::from_utf8_lossy(&help.stdout).contains("-display_rotation") {
+            rotate
+                .args(["-display_rotation:v:0", "90", "-i"])
+                .arg(&clip)
+                .args(["-c", "copy"]);
+        } else {
+            rotate
+                .arg("-i")
+                .arg(&clip)
+                .args(["-c", "copy", "-metadata:s:v:0", "rotate=90"]);
+        }
+        assert!(rotate.arg(&source).output().unwrap().status.success());
+        let facts = Stage::new(&source)
+            .unwrap()
+            .facts("width", Some(exe))
+            .unwrap();
+        assert_eq!((facts.width, facts.height), (Some(120), Some(160)));
+        assert_eq!(facts.duration, Some(2.));
+        let original = fs::read(&source).unwrap();
+        let job = Job::test("workflow-media");
+        let export = json!({"kind":"export","folder":dir.path(),"name":"Media"});
+        let run = |operations| -> Result<String> {
+            let steps: Vec<Step> = serde_json::from_value(operations).unwrap();
+            let target = plan(&[source.clone()], &steps, &mut HashSet::new(), Some(exe))?.remove(0);
+            let mut stage = Stage::new(&source)?;
+            let mut result = ResultInfo::default();
+            for step in &steps {
+                result = stage.apply_with(step, Some(&target), None, &job, Some(exe))?;
+            }
+            result.output.ok_or("No output".into())
+        };
+        assert!(run(json!([{"kind":"frame","format":"jpg","seconds":3.0},export])).is_err());
+        assert!(run(json!([{"kind":"trim","start":0,"end":2100},export])).is_err());
+        let frame = run(json!([{"kind":"frame","format":"png","seconds":0.5},export])).unwrap();
+        assert_eq!(image::image_dimensions(frame).unwrap(), (120, 160));
+        let movie = run(json!([{"kind":"trim","start":200,"end":1200},
+            {"kind":"video","fmt":"mp4","vc":"H.264","ac":"AAC","crf":23,"res":"original"},export]))
+        .unwrap();
+        let info = crate::media::inspect(exe, &movie).unwrap();
+        assert_eq!((info.width, info.height), (120, 160));
+        assert!((info.duration - 1.).abs() < 0.15);
+        let audio = run(json!([{"kind":"extract","format":"wav","bitrate":128},
+            {"kind":"audio","options":{"format":"mp3","sampleRate":44100,"channels":2,"bitrate":128}},export])).unwrap();
+        assert!(
+            crate::audio_convert::probe(exe, Path::new(&audio))
+                .unwrap()
+                .duration
+                > 1.9
+        );
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
 
     #[test]
     fn workflow_rejects_bad_targets_and_invalid_settings() {
