@@ -79,7 +79,7 @@ fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<S
             "[{i}:V:0]trim=end={duration}ms,tpad=stop_mode=clone:stop=1,\
              fps={FPS}:start_time=0:round=up,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},\
              setpts=N/({FPS}*TB),scale={w}:{h},setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,\
-             format=yuv420p[v{i}];"
+             format=yuv420p,split[v{i}][check{i}];"
         ));
         if source.has_audio {
             filters.push_str(&format!(
@@ -100,6 +100,21 @@ fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<S
         "empty_output_stream",
         "-filter_complex",
         &filters,
+    ]);
+    // A gap in one source can otherwise be masked by the other video frames
+    // and the continuous audio clock. Require one picture on each branch.
+    for i in 0..clips.len() {
+        cmd.args([
+            "-map",
+            &format!("[check{i}]"),
+            "-frames:v",
+            "1",
+            "-f",
+            "null",
+            "-",
+        ]);
+    }
+    cmd.args([
         "-map",
         "[v]",
         "-map",
@@ -125,7 +140,17 @@ fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<S
     ]);
     let file = media::stage(target)?;
     let seconds = frame_count as f64 / FPS as f64;
-    media::encode_job(&mut cmd, &file, task, seconds)?;
+    media::encode_job(&mut cmd, &file, task, seconds).map_err(|error| {
+        // The null muxer may report EOF before the global stream check runs.
+        if error.to_ascii_lowercase().contains("empty output stream")
+            || (error.contains("wrapped_avframe") && error.contains("before EOF"))
+        {
+            "A selected range contains no video frame. Extend the range or move its in point."
+                .into()
+        } else {
+            error
+        }
+    })?;
     let info = media::inspect(exe, file.path().to_str().ok_or("Invalid output path.")?)?;
     if !info.has_audio
         || (info.duration - seconds).abs() > 0.05
@@ -298,6 +323,30 @@ mod tests {
         let samples = audio(&reversed);
         assert!(samples[..30000].iter().all(|v| *v == 0));
         assert!(samples[34000..47000].iter().any(|v| *v != 0));
+
+        // At 17 fps the first two timestamps are 0 and ~59 ms.
+        // A neighboring picture must not stand in for an empty range.
+        let gap = dir.path().join("gap.mp4");
+        let empty = [
+            clip(&source, 0, 1000),
+            clip(&rotated, 1, 35),
+            clip(&source, 2000, 3000),
+        ];
+        let error = write_join(ffmpeg(), &empty, &gap, &task).unwrap_err();
+        assert!(error.contains("no video frame"), "{error}");
+        assert!(!gap.exists());
+        let short = [
+            clip(&source, 0, 1000),
+            clip(&rotated, 0, 34),
+            clip(&source, 2000, 3000),
+        ];
+        let out = write_join(ffmpeg(), &short, &gap, &task).unwrap();
+        let frames = run(&[
+            "-i", &out, "-an", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+        ]);
+        assert_eq!(frames.len(), 61 * 160 * 90 * 3);
+        let pixel = (30 * 160 * 90 + 160 * 45 + 80) * 3;
+        assert!(frames[pixel..pixel + 3].iter().all(|v| *v > 200));
     }
 
     #[test]
