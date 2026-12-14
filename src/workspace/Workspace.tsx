@@ -2,6 +2,7 @@ import { Component as ReactComponent, lazy, Suspense, useEffect, useLayoutEffect
 import { LoadFailure } from "./inputs";
 import { tools, type ToolId } from "./catalog";
 import { Dashboard, Icon } from "./Dashboard";
+import { useInputActions } from "./InputChooser";
 import { ToolProvider, useWorkspace } from "./session";
 import type { Page } from "./tabs";
 import "../styles/workspace.css";
@@ -19,11 +20,14 @@ class PaneBoundary extends ReactComponent<PropsWithChildren<{ id: ToolId }>> {
 
 export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.Element {
   const { tabs, dispatch, prefs, setPrefs, busy, transferring, closeTab, installing } = useWorkspace();
+  const actions = useInputActions();
   const [narrow, setNarrow] = useState(() => window.innerWidth < 1000);
   const [drawer, setDrawer] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   const home = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const focusHeading = useRef(false);
   const collapsed = !narrow && prefs.collapsed;
 
   useEffect(() => {
@@ -40,10 +44,14 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
   }, [tabs, onTitle]);
 
   useLayoutEffect(() => {
+    if (focusHeading.current) {
+      main.current?.querySelector("h1")?.focus({ preventScroll: true });
+      focusHeading.current = false;
+    }
     const selected = tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     selected?.focus({ preventScroll: true });
     selected?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [tabs.active]);
+  }, [tabs]);
 
   function dismiss() {
     setDrawer(false);
@@ -146,9 +154,11 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
             </div>
           </div>
         )}
-        <main className="ws-main">
+        <main ref={main} className="ws-main">
           {!tabs.active && (
-            <Dashboard key={tabs.page} page={tabs.page} prefs={prefs} setPrefs={setPrefs} visit={visit} open={open} />
+            <Dashboard key={tabs.page} page={tabs.page} prefs={prefs} setPrefs={setPrefs}
+              visit={page => { focusHeading.current = true; visit(page); }} open={open}
+              browse={actions?.browse} reopen={actions?.reopen} />
           )}
           {tabs.opened.map(id => {
             const { Component, name } = panes.get(id)!;

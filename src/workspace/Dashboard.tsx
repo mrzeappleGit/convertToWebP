@@ -16,6 +16,8 @@ const icons = {
   pdf: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6M9 17h4",
   vcompress: "M3 3l6 6M3 9h6V3M21 21l-6-6M15 21v-6h6M15 9l6-6M15 3v6h6M9 15l-6 6M3 15h6v6",
   upload: "M12 16V3M7 8l5-5 5 5M3 14v5q0 2 2 2h14q2 0 2-2v-5",
+  search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5",
+  file: "M5 3h9l5 5v13H5ZM14 3v6h5",
   panel: "M3 4h18v16H3zM9 4v16",
   next: "M9 6l6 6-6 6",
   close: "M6 6l12 12M18 6 6 18",
@@ -58,9 +60,11 @@ type DashboardProps = {
   setPrefs: ReturnType<typeof useWorkspacePrefs>[1];
   visit(page: Page): void;
   open(id: ToolId): void;
+  browse?: () => void;
+  reopen?: (path: string, id: ToolId) => void;
 };
 
-export function Dashboard({ page, prefs, setPrefs, visit, open }: DashboardProps) {
+export function Dashboard({ page, prefs, setPrefs, visit, open, browse, reopen }: DashboardProps) {
   const isHome = page === "Home";
   const favorites = prefs.favorites.map(id => byId.get(id)!);
   const entries = isHome ? favorites.slice(0, 4) : page === "Favorites" ? favorites
@@ -78,7 +82,7 @@ export function Dashboard({ page, prefs, setPrefs, visit, open }: DashboardProps
 
   return (
     <div className="ws-dashboard">
-      <h1>{page === "Recent" ? "Recent files" : page}</h1>
+      <h1 tabIndex={-1}>{page === "Recent" ? "Recent files" : page}</h1>
       {isHome && <>
         <div className="ws-drop">
           {waves}
@@ -87,7 +91,7 @@ export function Dashboard({ page, prefs, setPrefs, visit, open }: DashboardProps
             <h2>Drop a file or folder here</h2>
             <p>See which tools can work with it.</p>
           </div>
-          <button className="ws-browse" disabled>Browse</button>
+          <button className="ws-browse" aria-haspopup="dialog" disabled={!browse} onClick={browse}>Browse</button>
         </div>
         <div className="ws-heading">
           <h2>Favorites</h2>
@@ -145,10 +149,13 @@ export function Dashboard({ page, prefs, setPrefs, visit, open }: DashboardProps
             const date = new Date(at);
             return (
               <div key={path} className="ws-file">
-                <span className="ws-icon" data-category={entry.category}><Icon name={tool} /></span>
-                <span title={path}>{name}</span>
-                <span>{entry.name}</span>
-                <time dateTime={date.toISOString()}>{date.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</time>
+                <button className="ws-reopen" title={path} aria-label={`Open ${name} in ${entry.name}`}
+                  disabled={!reopen} onClick={() => reopen?.(path, tool)}>
+                  <span className="ws-icon" data-category={entry.category}><Icon name={tool} /></span>
+                  <span>{name}</span>
+                  <span>{entry.name}</span>
+                  <time dateTime={date.toISOString()}>{date.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</time>
+                </button>
                 <button className="ws-close" aria-label={`Remove ${name} from recent files`}
                   onClick={() => setPrefs(prev => ({ ...prev, recent: prev.recent.filter(item => item.path !== path) }))}>
                   <Icon name="close" size={14} />

@@ -2,11 +2,25 @@ import { useEffect, useEffectEvent } from "react";
 
 const isDesktop = () => !!window.__TAURI_INTERNALS__ || ("isTauri" in window && !!window.isTauri);
 let events: Promise<typeof import("@tauri-apps/api/event")> | undefined;
+let windowApi: Promise<typeof import("@tauri-apps/api/window")> | undefined;
+async function currentWindow() {
+  const { getCurrentWindow } = await (windowApi ??= import("@tauri-apps/api/window"));
+  return getCurrentWindow();
+}
+
+export async function subscribeDrop(receive: (paths: string[]) => void): Promise<() => void> {
+  if (!isDesktop()) return () => {};
+  const current = await currentWindow();
+  if (!current.onDragDropEvent) return () => {};
+  return current.onDragDropEvent(({ payload }) => {
+    if (payload.type === "drop") receive(payload.paths);
+  });
+}
 
 export async function subscribeClose(allow: () => Promise<boolean>): Promise<() => void> {
   if (!isDesktop()) return () => {};
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  return getCurrentWindow().onCloseRequested(async event => {
+  const current = await currentWindow();
+  return current.onCloseRequested(async event => {
     // Tauri destroys the window itself unless this handler prevents it.
     if (!await allow()) event.preventDefault();
   });
@@ -14,8 +28,8 @@ export async function subscribeClose(allow: () => Promise<boolean>): Promise<() 
 
 export async function requestClose() {
   if (!isDesktop()) return;
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  await getCurrentWindow().close();
+  const current = await currentWindow();
+  await current.close();
 }
 
 /** Stop accepting events immediately, even while registration is still pending. */

@@ -1,10 +1,13 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useEffectEvent } from "react";
 import "./styles/theme.css";
 import "./styles/layout.css";
 import { Workspace } from "./workspace/Workspace";
+import { Icon } from "./workspace/Dashboard";
+import { ToolSearch } from "./workspace/ToolSearch";
+import { InputChooserProvider, useChooseInput } from "./workspace/InputChooser";
 import { InputProvider } from "./workspace/inputs";
 import { SessionProvider, useGuard, useWorkspace } from "./workspace/session";
-import { requestClose, subscribeClose, useDesktopEvent, watchSubscription } from "./workspace/desktop";
+import { requestClose, subscribeClose, subscribeDrop, useDesktopEvent, watchSubscription } from "./workspace/desktop";
 import { THEMES, applyTheme } from "./themes";
 import { useSettings } from "./useSettings";
 import { invoke } from "./invoke";
@@ -55,12 +58,21 @@ async function openUrl(url: string) {
 }
 
 function App() {
-  return <SessionProvider><InputProvider><Shell /></InputProvider></SessionProvider>;
+  return (
+    <SessionProvider>
+      <InputProvider>
+        <InputChooserProvider><Shell /></InputChooserProvider>
+      </InputProvider>
+    </SessionProvider>
+  );
 }
 
 function Shell() {
   const guard = useGuard();
-  const { installing: updateInstalling, setInstalling: setUpdateInstalling } = useWorkspace();
+  const { dispatch, canStartEntry, installing: updateInstalling, setInstalling: setUpdateInstalling } = useWorkspace();
+  const choose = useChooseInput();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const mac = /Mac/.test(navigator.platform);
   const { settings, updateSettings } = useSettings();
   const [activeLabel, setActiveLabel] = useState("Home");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -79,6 +91,29 @@ function Shell() {
 
   useDesktopEvent<string>("update-progress", setUpdateProgress);
   useEffect(() => watchSubscription(active => subscribeClose(async () => active() && await guard("quit"))), [guard]);
+
+  function showSearch() {
+    if (!canStartEntry()) return;
+    setMenuOpen(false);
+    setSearchOpen(true);
+  }
+
+  const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || !modifier
+      || event.key.toLowerCase() !== "k") return;
+    event.preventDefault();
+    showSearch();
+  });
+  const drop = useEffectEvent((paths: string[]) => {
+    setMenuOpen(false);
+    void choose(paths);
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  useEffect(() => watchSubscription(active => subscribeDrop(paths => { if (active()) drop(paths); })), []);
 
   // Apply theme from settings
   useEffect(() => { applyTheme(settings.theme); }, [settings.theme]);
@@ -164,6 +199,10 @@ function Shell() {
           <span style={{ marginLeft: 4, color: "var(--text-muted)" }}>· {activeLabel}</span>
         </div>
         <div style={{ flex: 1 }} />
+        <button className="ws-find" aria-label="Find a tool" aria-haspopup="dialog"
+          aria-keyshortcuts={mac ? "Meta+k" : "Control+k"} disabled={updateInstalling} onClick={showSearch}>
+          <Icon name="search" /> Find a tool <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
+        </button>
         <div ref={menuRef} style={{ position: "relative", display: "flex", alignItems: "center", flexShrink: 0 }}>
           <button aria-label="Menu" aria-expanded={menuOpen} className={`wwk-iconbtn ${menuOpen ? "active" : ""}`}
             onClick={e => { e.stopPropagation(); setMenuOpen(!menuOpen); setThemeSub(false); }}
@@ -231,11 +270,12 @@ function Shell() {
       </div>
 
       <Workspace onTitle={setActiveLabel} />
+      {searchOpen && <ToolSearch open={id => dispatch({ open: id })} onClose={() => setSearchOpen(false)} />}
 
       {/* About / Update Dialog */}
       {aboutOpen && (
         <div className="wwk-overlay" onClick={() => { if (!updateInstalling) setAboutOpen(false); }}>
-          <div className="wwk-dialog" onClick={e => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label="About CipherLoom" className="wwk-dialog" onClick={e => e.stopPropagation()}>
             <div className="wwk-dialog-head">
               <div className="row gap-3 center">
                 <div style={{
@@ -351,7 +391,7 @@ function Shell() {
       {/* Licenses */}
       {licOpen && (
         <div className="wwk-overlay" onClick={() => setLicOpen(false)}>
-          <div className="wwk-dialog" style={{ width: 560 }} onClick={e => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-label="Licenses" className="wwk-dialog" style={{ width: 560 }} onClick={e => e.stopPropagation()}>
             <div className="wwk-dialog-head">
               <div style={{ fontSize: 14, fontWeight: 600 }}>Licenses</div>
               <button className="wwk-iconbtn" onClick={() => setLicOpen(false)}>✕</button>

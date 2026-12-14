@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useReducer, useRef, useState,
-  type Dispatch, type PropsWithChildren, type SetStateAction } from "react";
+  type ComponentProps, type Dispatch, type PropsWithChildren, type SetStateAction } from "react";
 import { tools, type ToolId } from "./catalog";
 import { checkWork, GuardContext, type Action, type Guard, type Status } from "./guards";
 import { useWorkspacePrefs, type Prefs } from "./preferences";
@@ -17,6 +17,8 @@ interface Session {
   setTransferring: (id: ToolId, value: boolean) => void;
   claimTransfer: (id: ToolId) => boolean;
   installing: boolean;
+  prompting: boolean;
+  canStartEntry: () => boolean;
   setInstalling: (value: boolean) => void;
   closeTab: (id: ToolId, onApproved: () => void) => void;
   report: (id: ToolId, status?: Status) => void;
@@ -59,27 +61,44 @@ export function usePending() {
 type Prompt = { action: Action; busy: boolean; ids: ToolId[] };
 const name = (id: ToolId) => tools.find(tool => tool.id === id)!.name;
 
-function WorkDialog({ prompt, finish }: { prompt: Prompt; finish: (discard: boolean, goTo?: ToolId) => void }) {
+export function Modal({ onDismiss, className, children, ...props }: ComponentProps<"dialog"> & { onDismiss(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const element = dialog.current!;
     const previous = document.activeElement;
     if (element.showModal) element.showModal();
     else element.open = true;
-    element.querySelector("button")?.focus();
+    element.querySelector<HTMLElement>("input, button")?.focus();
     return () => {
       element.close?.();
       if (previous instanceof HTMLElement) previous.focus();
     };
   }, []);
+  return (
+    <dialog {...props} ref={dialog} className={`wwk-dialog ws-modal ${className}`} aria-modal="true"
+      onCancel={event => { event.preventDefault(); onDismiss(); }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.preventDefault(); onDismiss(); }
+        if (event.key !== "Tab") return;
+        const controls = event.currentTarget.querySelectorAll<HTMLElement>("input:enabled, button:enabled");
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}>
+      {children}
+    </dialog>
+  );
+}
+
+function WorkDialog({ prompt, finish }: { prompt: Prompt; finish: (discard: boolean, goTo?: ToolId) => void }) {
   const { action, busy, ids } = prompt;
   const discard = { close: "Discard and close", replace: "Discard and replace", quit: "Discard and quit",
     install: "Discard and install" };
   return (
-    <dialog ref={dialog} className="wwk-dialog ws-guard" role="alertdialog" aria-modal="true"
-      aria-labelledby="guard-title" aria-describedby="guard-message"
-      onCancel={event => { event.preventDefault(); finish(false); }}
-      onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); finish(false); } }}>
+    <Modal className="ws-guard" role="alertdialog" aria-labelledby="guard-title"
+      aria-describedby="guard-message" onDismiss={() => finish(false)}>
       <strong className="wwk-dialog-head" id="guard-title">{busy ? "Work in progress" : "Discard unsaved changes?"}</strong>
       <div className="wwk-dialog-body" id="guard-message">
         {busy ? "Wait for these tools to finish before continuing." : "You’ll lose unsaved changes in the following tools."}
@@ -91,7 +110,7 @@ function WorkDialog({ prompt, finish }: { prompt: Prompt; finish: (discard: bool
           <button className="wwk-btn" key={id} onClick={() => finish(false, id)}>Go to {name(id)}</button>
         )) : <button className="wwk-btn" onClick={() => finish(true)}>{discard[action]}</button>}
       </div>
-    </dialog>
+    </Modal>
   );
 }
 
@@ -107,6 +126,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [transferIds, setTransferIds] = useState(new Set<ToolId>());
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const pending = useRef<{ resolve?: (ok: boolean) => void } | null>(null);
+  const canStartEntry = useCallback(() => !installLock.current && !pending.current
+    && !document.querySelector('[aria-modal="true"], dialog[open]'), []);
 
   const report = useCallback((id: ToolId, status?: Status) => {
     const wasBusy = statuses.current.get(id)?.busy;
@@ -168,7 +189,8 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   return (
     <WorkspaceContext.Provider value={{ tabs, dispatch, prefs, setPrefs, report, closeTab,
-      installing, setInstalling, setTransferring, claimTransfer, transferring: id => transferIds.has(id),
+      installing, prompting: !!prompt, canStartEntry, setInstalling, setTransferring, claimTransfer,
+      transferring: id => transferIds.has(id),
       busy: id => busyIds.has(id) || transferIds.has(id) }}>
       <GuardContext.Provider value={guard}>{children}</GuardContext.Provider>
       {prompt && <WorkDialog prompt={prompt} finish={finish} />}
