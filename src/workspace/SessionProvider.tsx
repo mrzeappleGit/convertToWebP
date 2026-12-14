@@ -4,6 +4,7 @@ import { tools, type ToolId } from "./catalog";
 import { checkWork, GuardContext, type Action, type Guard, type Status } from "./guards";
 import { useWorkspacePrefs } from "./preferences";
 import { changeTab } from "./tabs";
+import { ColorTransfer, createColorTransfer } from "./colorTransfer";
 
 export function ToolProvider({ id, active, children }: PropsWithChildren<{ id: ToolId; active: boolean }>) {
   return <ToolContext.Provider value={{ id, active }}>{children}</ToolContext.Provider>;
@@ -66,6 +67,7 @@ function WorkDialog({ prompt, finish }: { prompt: Prompt; finish: (discard: bool
 }
 
 export function SessionProvider({ children }: PropsWithChildren) {
+  const [colors] = useState(createColorTransfer);
   const [tabs, dispatch] = useReducer(changeTab, { opened: [], mru: [], active: null, page: "Home" });
   const [prefs, setPrefs] = useWorkspacePrefs();
   // Native callbacks and transfers need current flags even before a React paint.
@@ -152,7 +154,9 @@ export function SessionProvider({ children }: PropsWithChildren) {
       canStartEntry, setInstalling, setTransferring, claimTransfer,
       transferring: id => transferIds.has(id),
       busy: id => busyIds.has(id) || transferIds.has(id) }}>
-      <GuardContext.Provider value={guard}>{children}</GuardContext.Provider>
+      <GuardContext.Provider value={guard}>
+        <ColorTransfer.Provider value={colors}>{children}</ColorTransfer.Provider>
+      </GuardContext.Provider>
       {prompt && <WorkDialog prompt={prompt} finish={finish} />}
     </WorkspaceContext.Provider>
   );

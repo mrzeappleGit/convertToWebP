@@ -3,6 +3,7 @@ import { compatible, tools, type Input, type ToolId } from "./catalog";
 import { Inputs, inspect, type Loader, type Registration } from "./inputs";
 import { remember } from "./preferences";
 import { useGuard, useWorkspace } from "./session";
+import { ColorTransfer } from "./colorTransfer";
 
 export function InputProvider({ children }: PropsWithChildren) {
   const { dispatch, setPrefs, claimTransfer, setTransferring } = useWorkspace();
@@ -98,6 +99,8 @@ export function InputProvider({ children }: PropsWithChildren) {
 
 export function LoadFailure({ id, error }: { id: ToolId; error: unknown }) {
   const api = useContext(Inputs);
+  const colors = useContext(ColorTransfer);
+  useLayoutEffect(() => { if (id === "contrast") return colors?.failed(); }, [id, colors]);
   useLayoutEffect(() => api?.failed(id, error), [api, error, id]);
   return <p role="alert">Could not load this tool. {String(error)}</p>;
 }

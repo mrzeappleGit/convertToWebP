@@ -133,6 +133,45 @@
 .contrast-ratio { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .contrast-ratio strong { font: 700 26px var(--font-mono); }
 
+.picker-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 282px;
+  align-items: start;
+  gap: 14px;
+}
+
+.picker-surface, .picker-lens {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: var(--bg);
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.picker-surface { justify-self: center; cursor: crosshair; touch-action: none; }
+.picker-surface img { display: block; width: 100%; height: 100%; }
+.picker-lens { width: 108px; height: 108px; }
+.picker-lens img { position: absolute; max-width: none; image-rendering: pixelated; }
+.picker-surface span, .picker-lens span {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px #fff, 0 0 0 2px #000;
+  pointer-events: none;
+}
+.picker-surface span { border-radius: 50%; }
+.picker-layout .tool-section { gap: 8px; padding: 12px; }
+.picker-layout code { font-size: 12px; }
+.picker-layout .wwk-btn { padding: 5px 8px; }
+
+@media (max-width: 650px) {
+  .picker-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
 .contrast-checks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));

@@ -40,7 +40,7 @@ fn validate_frames(mut frames: image::Frames<'_>) -> Result<(RgbaImage, bool), F
     Ok((art, animated))
 }
 
-fn read_art(path: &Path) -> Result<(RgbaImage, bool), Failure> {
+pub(crate) fn read_art(path: &Path) -> Result<(RgbaImage, bool), Failure> {
     let reader = ImageReader::new(BufReader::new(fs::File::open(path)?)).with_guessed_format()?;
     decode_art(reader, false)
 }

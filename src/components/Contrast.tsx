@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useContext, useLayoutEffect, useState } from "react";
+import { ColorTransfer } from "../workspace/colorTransfer";
 import { useToolStatus } from "../workspace/session";
 import { parseHex, ratio } from "./colors";
 import { copyText, ToolPanel } from "./ToolPanel";
@@ -18,7 +19,9 @@ export function Contrast() {
   const [state, setState] = useState({ draft: defaults, preview: defaults, revision: 0 });
   const [copying, setCopying] = useState(false);
   const [feedback, setFeedback] = useState<{ revision: number; error?: string }>();
-  useToolStatus(copying, false);
+  const colors = useContext(ColorTransfer);
+  useToolStatus(copying, state.draft.text !== defaults.text || state.draft.background !== defaults.background);
+  useLayoutEffect(() => colors?.register(hex => update(draft => ({ ...draft, text: hex }))), [colors]);
 
   const invalid = fields.filter(({ key }) => !parseHex(state.draft[key]));
   const validation = invalid.length

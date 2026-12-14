@@ -1,4 +1,5 @@
 mod assets;
+mod capture;
 mod exports;
 mod media;
 use std::path::{Path, PathBuf};
@@ -1271,6 +1272,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            capture::capture_display, capture::sample_pixel,
             media::media_info, media::preview_frame, media::save_frame,
             media::export_gif, media::gif_preview, media::extract_audio,
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,

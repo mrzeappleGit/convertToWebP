@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(21);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(22);
+  });
+
+  it("opens Screen Color Picker from Design without capturing", async () => {
+    render(<App />);
+    click("Design");
+    click("Screen Color Picker");
+    expect(await screen.findByRole("heading", { name: "Screen Color Picker" })).toBeVisible();
+    expect(button("Capture desktop")).toBeEnabled();
+    expect(screen.queryByAltText("Sampling preview")).toBeNull();
   });
 
   it("opens SVG Optimizer from Design without starting a job", async () => {

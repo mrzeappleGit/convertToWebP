@@ -15,6 +15,7 @@ describe("tool catalog", () => {
       ["svg", "Image Mapping", "Design"],
       ["svgopt", "SVG Optimizer", "Design"],
       ["palette", "Color Palette Extractor", "Design"],
+      ["picker", "Screen Color Picker", "Design"],
       ["gradient", "CSS Gradient Generator", "Design"],
       ["contrast", "Contrast Checker", "Design"],
       ["renamer", "File Renamer", "Files & PDFs"],
@@ -31,7 +32,7 @@ describe("tool catalog", () => {
 
 describe("compatible", () => {
   it.each([
-    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "converter", "crop", "favicon", "palette", "renamer", "svg"] },
+    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "converter", "crop", "favicon", "palette", "picker", "renamer", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
     { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "renamer", "thumbnail", "vcompress", "video"] },
     { extensions: ["PDF"], ids: ["pdf", "renamer"] },
@@ -60,7 +61,7 @@ describe("compatible", () => {
 
   it("excludes the sender", () => {
     expect(compatible({ path: "A.PNG", kind: "file", hasImages: false }, "crop").map(t => t.id).sort())
-      .toEqual(["base64", "converter", "favicon", "palette", "renamer", "svg"]);
+      .toEqual(["base64", "converter", "favicon", "palette", "picker", "renamer", "svg"]);
   });
 });
 
@@ -74,6 +75,7 @@ describe("searchTools", () => {
     expect(searchTools("swatch hex", []).map(t => t.id)).toEqual(["palette"]);
     expect(searchTools("radial color stops", []).map(t => t.id)).toEqual(["gradient"]);
     expect(searchTools("a11y wcag", []).map(t => t.id)).toEqual(["contrast"]);
+    expect(searchTools("eyedropper colour", []).map(t => t.id)).toEqual(["picker"]);
     expect(searchTools("developer pretty print", []).map(t => t.id)).toEqual(["json"]);
     expect(searchTools("minify javascript", []).map(t => t.id)).toEqual(["code"]);
     expect(searchTools("compare markdown", []).map(t => t.id)).toEqual(["diff"]);
@@ -92,7 +94,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
+      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "picker", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -103,6 +103,13 @@ export const tools: Tool[] = [
     keywords: ["swatch", "hex", "rgb", "colour", "custom properties"],
     accepts: images,
     load: () => import("../components/Palette").then(m => ({ default: m.Palette })),
+  },
+  {
+    id: "picker", name: "Screen Color Picker", category: "Design", icon: "⊹",
+    purpose: "Sample a desktop or screenshot color and copy HEX, RGB or HSL.",
+    keywords: ["eyedropper", "pipette", "colour", "pixel", "magnifier", "capture"],
+    accepts: images,
+    load: () => import("../components/ScreenPicker").then(m => ({ default: m.ScreenPicker })),
   },
   {
     id: "gradient", name: "CSS Gradient Generator", category: "Design", icon: "◒",
