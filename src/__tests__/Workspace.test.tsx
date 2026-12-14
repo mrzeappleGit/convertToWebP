@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(30);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(31);
+  });
+
+  it("opens Watermark Studio from Images without starting an export", async () => {
+    render(<App />);
+    click("Images");
+    click("Watermark Studio");
+    expect(await screen.findByRole("heading", { name: "Watermark Studio" })).toBeVisible();
+    expect(button("Open image")).toBeEnabled();
+    expect(button("Export PNGs")).toBeDisabled();
   });
 
   it("opens Audio Converter from Audio with an empty queue and leaves Audio Extractor in Video", async () => {

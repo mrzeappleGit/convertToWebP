@@ -40,6 +40,8 @@ tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
 image = { version = "0.25", features = ["webp", "png", "jpeg", "gif", "bmp", "tiff", "ico"] }
 color_quant = "1.1"
+ab_glyph = "0.2"
+fontdb = "0.23"
 png = "0.17"
 webp = "0.3"
 regex = "1"

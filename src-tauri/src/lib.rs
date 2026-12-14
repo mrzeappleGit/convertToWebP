@@ -5,6 +5,7 @@ mod jobs;
 mod capture;
 mod screenshot;
 mod variants;
+mod watermark;
 mod exports;
 mod metadata;
 mod media;
@@ -1285,6 +1286,8 @@ pub fn run() {
             capture::capture_display, capture::sample_pixel,
             screenshot::copy_png,
             variants::variant_layout, variants::render_variant,
+            watermark::installed_fonts, watermark::watermark_info, watermark::pick_watermark_images,
+            watermark::preview_watermark, watermark::apply_watermark,
             media::media_info, media::preview_frame, media::save_frame,
             media::export_gif, media::gif_preview, media::extract_audio,
             trim::join_ranges,

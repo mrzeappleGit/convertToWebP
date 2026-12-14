@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "watermark" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Audio" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -77,6 +77,13 @@ export const tools: Tool[] = [
     keywords: ["square", "portrait", "story", "landscape", "thumbnail", "link card", "padding", "variants", "focus"],
     accepts: images,
     load: () => import("../components/SocialResize").then(m => ({ default: m.SocialResize })),
+  },
+  {
+    id: "watermark", name: "Watermark Studio", category: "Images", icon: "©",
+    purpose: "Stamp text or a local logo on a batch of photos.",
+    keywords: ["brand", "copyright", "opacity", "signature", "font", "overlay", "margin"],
+    accepts: images,
+    load: () => import("../components/Watermark").then(m => ({ default: m.Watermark })),
   },
   {
     id: "video", name: "Video Converter", category: "Video", icon: "▶",

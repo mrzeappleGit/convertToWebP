@@ -59,11 +59,38 @@ impl Variant {
         }
     }
 
+    // Fit the whole image without a padded canvas. Anchor placement must use
+    // the scaled bounds directly, without another fit after pixel rounding.
+    pub(crate) fn fit_image(
+        src: &RgbaImage,
+        width: u32,
+        height: u32,
+        job: &Job,
+    ) -> Result<RgbaImage> {
+        let mut variant = Variant {
+            width,
+            height,
+            focus: [0.5; 2],
+            fit: true,
+            padding: [0; 4],
+        };
+        let mut layout = variant.layout(src.dimensions().into())?;
+        let [_, _, w, h] = layout.dest;
+        variant.width = w;
+        variant.height = h;
+        layout.dest = [0, 0, w, h];
+        variant.resample(src, layout, job)
+    }
+
     fn render(&self, src: &RgbaImage, job: &Job) -> Result<RgbaImage> {
+        self.resample(src, self.layout(src.dimensions().into())?, job)
+    }
+
+    fn resample(&self, src: &RgbaImage, layout: Layout, job: &Job) -> Result<RgbaImage> {
         let Layout {
             crop: [x, y, cw, ch],
             dest: [left, top, w, h],
-        } = self.layout(src.dimensions().into())?;
+        } = layout;
         let xs = samples(x, cw, w, src.width());
         let ys = samples(y, ch, h, src.height());
         let mut out = RgbaImage::from_pixel(self.width, self.height, Rgba(self.padding));
