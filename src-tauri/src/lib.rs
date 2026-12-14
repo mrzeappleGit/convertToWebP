@@ -1,3 +1,5 @@
+mod assets;
+mod exports;
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::process::{Command, Stdio};
@@ -1264,6 +1266,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            assets::inspect_art, assets::export_icons, exports::save_text,
             pick_file,
             pick_folder,
             save_file_dialog,

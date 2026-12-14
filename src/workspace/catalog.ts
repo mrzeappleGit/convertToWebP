@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "video" | "vcompress" | "svg" | "renamer" | "pdf" | "text";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "renamer" | "pdf" | "text";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text";
 
 export interface Tool {
@@ -20,7 +20,7 @@ export interface Input {
   hasImages: boolean;
 }
 
-const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
+export const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
 export const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
 const imageFolder = "image folder";
 
@@ -38,6 +38,13 @@ export const tools: Tool[] = [
     keywords: ["trim", "cut", "frame"],
     accepts: images,
     load: () => import("../components/ImageCropper").then(m => ({ default: m.ImageCropper })),
+  },
+  {
+    id: "favicon", name: "Favicon Generator", category: "Images", icon: "▣",
+    purpose: "Create website icons and a web manifest from a logo.",
+    keywords: ["ico", "apple touch", "browser", "pwa"],
+    accepts: images,
+    load: () => import("../components/Favicon").then(m => ({ default: m.Favicon })),
   },
   {
     id: "video", name: "Video Converter", category: "Video", icon: "▶",
