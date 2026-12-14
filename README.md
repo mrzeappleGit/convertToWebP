@@ -2,7 +2,7 @@
 
 ![CipherLoom](branding/CipherLoomBanner.png)
 
-A desktop toolkit for web developers, designers and content creators. Use 18 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Built with Tauri, React and Rust.
+A desktop toolkit for web developers, designers and content creators. Use 25 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Built with Tauri, React and Rust.
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -159,6 +159,38 @@ To keep previews manageable, GIFs are limited to 4,096 px per side, 6,000 frames
 ### Audio Extractor
 
 Save the first audio track for the full duration of the video. MP3 defaults to 192 kbps. You can choose a different bitrate or export WAV or FLAC. If the video has no audio track, the tool explains why extraction is unavailable.
+
+### Code Formatter
+
+Open a UTF-8 file or paste up to 1 MiB of HTML, CSS, JavaScript or SQL. Choose the language, indentation and **Format** or **Minify**. Compare the result with the original before copying or saving a new file. The SQL parser supports a subset of SQLite. The formatter preserves spacing in mixed or styled HTML when changing it could affect rendering.
+
+### Diff Checker
+
+Paste two drafts or open a file on each side. Select **Compare**, then move between changes or swap sides. **Ignore whitespace** affects comparison only. Each side accepts up to 1 MiB and 5,000 lines. Large differences may require comparing smaller sections. Use **Save left copy** or **Save right copy** to keep an edited draft.
+
+### SVG Optimizer
+
+Open a static SVG up to 1 MiB, choose coordinate precision and select **Optimize**. Compare the two previews and byte counts. IDs and local paint references are preserved. Arc paths keep their original precision. Metadata removal is optional and stops if another element references the metadata. Scripts, stylesheets, embedded images and external resources are unsupported.
+
+### Screen Color Picker
+
+On Windows, capture a still of the displays, or open a screenshot on any platform. Click or drag to sample, use arrow keys for one pixel or Shift plus an arrow for ten. Copy HEX, RGB or HSL, or send the color to Contrast Checker. Escape clears the selection. For a large screenshot, the lens uses preview pixels around the exact source sample.
+
+### Metadata Inspector
+
+Open a photo up to 64 MiB or inspect an audio or video file. **Save cleaned copy** supports static JPEG, PNG and WebP. The app verifies the staged copy before publishing it. Review the removed and retained fields. By default the cleaned copy keeps visual orientation. Applying rotation directly to pixels requires re-encoding and may reduce quality. Removing embedded color profiles may change color-managed display. Inspect the photo itself before sharing, as metadata cleanup leaves visible content such as faces and street signs intact.
+
+### Image Comparison
+
+Open image A and B, each up to 64 MiB. Set **Incoming files** to B to keep the source on the left when sending a new conversion. Drag the divider or focus it and use the arrow keys. Home and End reveal the extremes. Pick **Side by side** for separate views. The original scale keeps pixel dimensions, while Fit scales each image to its viewport. Zoom and pan move both views together.
+
+### PDF Toolkit
+
+Choose **Open PDF** to start a list, then **Add PDF** to merge another document. Select pages and move, duplicate or rotate them before export. Click a page number for a preview. Leave **Split ranges** empty to create one document. Enter `1-2, 3-4` to put the first two selected pages in one file and the next two in another.
+
+The default export keeps text and vectors. **Downsample large RGB images** can reduce image detail. Check the quality preview before exporting. Each input and output is limited to 64 MiB, with 128 MiB total per set.
+
+An export can contain up to 100 files and 2,000 selected page references. Password-protected PDFs and signature fields are unsupported. Links to omitted pages may be removed or stop export. Check forms and bookmarks separately before distributing a copy.
 
 ## Themes
 
