@@ -323,16 +323,15 @@ fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Resu
         colors,
         ..
     } = options;
-    // Keep a short lead-in for low frame rates and hold the final decoded
-    // frame for ranges ending between timestamps. Trim by frame count so
-    // even a selection shorter than one output frame gets an image.
-    let seek = (start - 2.).max(0.);
-    let input = || {
+    // Keep frames from the preceding keyframe. Accurate input seeking would
+    // discard the last visible frame if only audio remains at the selection.
+    let input = |seek: f64| {
         let mut cmd = ffmpeg_command(exe);
         cmd.args([
             "-v",
             "error",
             "-xerror",
+            "-noaccurate_seek",
             "-ss",
             &format!("{seek:.6}"),
             "-i",
@@ -340,33 +339,58 @@ fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Resu
         ]);
         cmd
     };
-    let offset = start - seek;
-    let filter = format!(
-        "setpts=PTS-{offset:.6}/TB,fps={fps}:start_time=0:round=up,\
+    // Collapse pre-roll to time zero so fps chooses its latest frame. Give
+    // fps a positive end timestamp even when all video precedes the range,
+    // then extend the sampled result only as far as the requested frame count.
+    let mut palette = stage(target)?;
+    let mut back = 0.0_f64;
+    let (mut cmd, filter) = loop {
+        let seek = start - back;
+        let filter = format!(
+            "setpts=max(PTS-{back:.6}/TB\\,0),tpad=stop_mode=clone:stop=1,\
+         fps={fps}:start_time=0:round=up,\
          tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},\
          scale={width}:{height}:flags=lanczos,setsar=1"
-    );
-    // Two passes avoid queuing the entire clip while palettegen analyses it.
-    let palette = stage(target)?;
-    encode(
-        input().args([
-            "-map",
-            "0:V:0",
-            "-vf",
-            &format!("{filter},palettegen=max_colors={colors}"),
-            "-frames:v",
-            "1",
-            "-c:v",
-            "png",
-            "-f",
-            "image2pipe",
-        ]),
-        &palette,
-    )?;
+        );
+        // Two passes avoid queuing the entire clip while palettegen analyses it.
+        // Only a single 16x16 palette crosses stdout.
+        let result = input(seek)
+            .args([
+                "-map",
+                "0:V:0",
+                "-vf",
+                &format!("{filter},palettegen=max_colors={colors}"),
+                "-frames:v",
+                "1",
+                "-c:v",
+                "png",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ])
+            .output()
+            .map_err(|e| format!("Failed to run FFmpeg: {e}"))?;
+        if !result.status.success() {
+            return Err(format!(
+                "Could not generate GIF palette. {}",
+                diagnostic(&result.stderr)
+            ));
+        }
+        if !result.stdout.is_empty() {
+            palette
+                .write_all(&result.stdout)
+                .map_err(|e| e.to_string())?;
+            break (input(seek), filter);
+        }
+        // Some demuxers seek into the audio-only tail even with noaccurate_seek.
+        if seek == 0. {
+            return Err("No decodable video frame in this clip.".into());
+        }
+        back = (back * 2.).max(1.).min(start);
+    };
     let file = stage(target)?;
     encode(
-        input()
-            .args(["-protocol_whitelist", "file", "-i"])
+        cmd.args(["-protocol_whitelist", "file", "-i"])
             .arg(palette.path())
             .args([
                 "-filter_complex",
@@ -525,6 +549,51 @@ mod tests {
         ] {
             assert!(invalid.dimensions(&info).is_err());
         }
+    }
+
+    #[test]
+    fn gif_holds_last_video_frame_when_audio_continues() {
+        use image::AnimationDecoder;
+        let exe = Path::new("ffmpeg");
+        if ffmpeg_command(exe).arg("-version").output().is_err() {
+            eprintln!("Skipping FFmpeg integration test. Install ffmpeg on PATH.");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("mismatch.mp4");
+        let path = input.to_str().unwrap();
+        assert!(ffmpeg_command(exe)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=160x90:r=2:d=2"
+            ])
+            .args(["-f", "lavfi", "-i", "sine=d=8", "-c:v", "mpeg4", path])
+            .status()
+            .unwrap()
+            .success());
+        let save = |start, end| {
+            let options = GifOptions {
+                start,
+                end,
+                width: 160,
+                fps: 12,
+                colors: 256,
+            };
+            let file = write_gif(exe, path, options, &dir.path().join("hold.gif")).unwrap();
+            let bytes = std::fs::read(file).unwrap();
+            let gif = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).unwrap();
+            gif.into_frames().collect_frames().unwrap()
+        };
+        let reference = save(1.5, 2.);
+        let held = save(6., 7.);
+        assert_eq!(held.len(), 12);
+        assert!(held
+            .iter()
+            .all(|frame| frame.buffer() == reference[0].buffer()));
     }
 
     #[test]
