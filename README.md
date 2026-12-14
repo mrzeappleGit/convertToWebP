@@ -2,7 +2,7 @@
 
 ![CipherLoom](branding/CipherLoomBanner.png)
 
-A desktop toolkit for web developers, designers and content creators. Work with images, video, files and text locally. Use the same workspace to turn a logo into website icons, extract a color palette and check text contrast. Built with Tauri, React and Rust.
+A desktop toolkit for web developers, designers and content creators. Use 18 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Built with Tauri, React and Rust.
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -142,6 +142,20 @@ Enter text or a URL to generate a code locally. The app doesn't visit the URL. C
 
 Choose **Save PNG** for a raster image or **Save SVG** for scalable artwork.
 
+### Thumbnail Generator
+
+Open a video, drag the timeline or enter a time in seconds, then choose **Save frame**. The preview fits the workspace. PNG and JPEG exports use the original video resolution and respect rotation. Use **Send to → Image Crop** to reframe the saved image. Repeated captures get distinct file names.
+
+### Video to GIF
+
+Set the start and end times in seconds. Adjust width, frame rate and palette size, then select **Save GIF** to see the looping animation and its size in bytes. The default uses up to five seconds, up to 480 px wide, 12 fps and 256 colors. The output preserves the aspect ratio and has no sound.
+
+To keep previews manageable, GIFs are limited to 4,096 px per side, 6,000 frames and 64 million total pixels across all frames. For larger clips, shorten the selection or reduce the width or frame rate.
+
+### Audio Extractor
+
+Save the first audio track for the full duration of the video. MP3 defaults to 192 kbps. You can choose a different bitrate or export WAV or FLAC. If the video has no audio track, the tool explains why extraction is unavailable.
+
 ## Themes
 
 10 built-in themes with live switching
@@ -185,7 +199,8 @@ Automatic installs are signature-checked: the downloaded exe must match `CipherL
 | Backend | Rust, Tauri 2.11 |
 | Image processing | `image` crate (Rust) |
 | PDF rendering | pdf.js (Mozilla) |
-| Video transcoding | FFmpeg (bundled) |
+| Video and audio | FFmpeg |
+| QR codes | qrcode-generator and fast-png |
 | HTTP | reqwest (Rust) |
 | Tests | Vitest, Testing Library |
 | CI | GitHub Actions |
@@ -256,7 +271,8 @@ Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/C
 │   └── invoke.ts            # Type-safe Tauri command wrapper
 ├── src-tauri/               # Rust backend
 │   ├── src/lib.rs           # Tauri setup, core commands and tool registration
-│   ├── src/assets.rs        # Local image inspection, icons and palette extraction
+│   ├── src/assets.rs        # Image inspection, icons, Base64 and palette extraction
+│   ├── src/media.rs         # Thumbnail, GIF and audio exports
 │   ├── src/exports.rs       # Collision-safe file exports
 │   ├── tauri.conf.json      # Window, bundle, and plugin config
 │   └── capabilities/        # Permission definitions
@@ -277,6 +293,7 @@ MIT
 - **FFmpeg** — video transcoding (LGPLv2.1)
 - **pdf.js** — PDF rendering (Apache 2.0)
 - **image crate** — image processing (MIT/Apache 2.0)
+- **qrcode-generator, fast-png, iobuffer and fflate** — local QR generation and encoding (MIT)
 - **Tauri** — desktop framework (MIT/Apache 2.0)
 
 © 2025 Matthew Thomas Stevens Studios LLC
