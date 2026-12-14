@@ -1,8 +1,12 @@
+import { Presets } from "../automation/Presets";
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { decodeImage, useInputLoader } from "../workspace/inputs";
+import { useTool, useToolStatus } from "../workspace/session";
+import { SendTo } from "../workspace/SendTo";
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -22,6 +26,7 @@ const FORMAT_OPTIONS = [
 ];
 
 export function ImageCropper() {
+  const active = useTool()?.active ?? true;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -33,10 +38,13 @@ export function ImageCropper() {
   const [format, setFormat] = usePersistentState("cipherloom.crop.format", "png");
   const [quality, setQuality] = usePersistentState("cipherloom.crop.quality", 90);
   const [saving, setSaving] = useState(false);
-  const [savedPath, setSavedPath] = useState("");
+  const [output, setOutput] = useState<{ path: string } | { error: string } | null>(null);
 
   // Crop rect in original image coordinates
   const [crop, setCrop] = useState<Rect | null>(null);
+  const [savedCrop, setSavedCrop] = useState<Rect | null>(null);
+  useToolStatus(saving, !!crop && (crop.x !== savedCrop?.x || crop.y !== savedCrop.y ||
+    crop.w !== savedCrop.w || crop.h !== savedCrop.h));
 
   // Drag state
   const dragState = useRef<{
@@ -73,6 +81,7 @@ export function ImageCropper() {
 
   // ── Canvas resize ───────────────────────────────────────
   useLayoutEffect(() => {
+    if (!active) return;
     const wrap = wrapRef.current;
     if (!wrap) return;
     const update = () => {
@@ -83,7 +92,7 @@ export function ImageCropper() {
     const obs = new ResizeObserver(update);
     obs.observe(wrap);
     return () => obs.disconnect();
-  }, []);
+  }, [active]);
 
   // ── Draw ────────────────────────────────────────────────
   useEffect(() => {
@@ -270,36 +279,29 @@ export function ImageCropper() {
   const handleMouseUp = () => { dragState.current = null; };
 
   // ── Image loading ───────────────────────────────────────
-  const handleLoadImage = async () => {
-    const path = await invoke<string | null>("pick_file", {
-      title: "Select an Image to Crop",
-      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
-    });
-    if (!path) return;
+  const select = useInputLoader(async ({ path }) => {
+    const img = await decodeImage(path);
+    imageRef.current = img;
+    setImageSize({ w: img.width, h: img.height });
+    setImageLoaded(true);
+    dragState.current = null;
     setImagePath(path);
-    setSavedPath("");
-    try {
-      const b64 = await invoke<string>("read_file_base64", { path });
-      const ext = path.split(".").pop()?.toLowerCase() ?? "png";
-      const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png"
-        : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "image/png";
-      const img = new Image();
-      img.onload = () => {
-        imageRef.current = img;
-        setImageSize({ w: img.width, h: img.height });
-        setImageLoaded(true);
-        // Default crop to full image
-        setCrop({ x: 0, y: 0, w: img.width, h: img.height });
-      };
-      img.src = `data:${mime};base64,${b64}`;
-    } catch (e) { console.error(e); }
-  };
+    setOutput(null);
+    const region = { x: 0, y: 0, w: img.width, h: img.height };
+    setCrop(region);
+    setSavedCrop(region);
+  });
+
+  const handleLoadImage = () => select(() => invoke<string | null>("pick_file", {
+    title: "Select an Image to Crop",
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
+  }));
 
   // ── Save cropped image ──────────────────────────────────
   const handleSave = async () => {
     if (!crop || !imageRef.current) return;
     setSaving(true);
-    setSavedPath("");
+    setOutput(null);
     try {
       // Render crop to offscreen canvas
       const off = document.createElement("canvas");
@@ -319,13 +321,23 @@ export function ImageCropper() {
       const result = await invoke<string>("save_base64_image", {
         data: b64, path: outPath, format, quality,
       });
-      setSavedPath(result);
-    } catch (e: any) {
-      setSavedPath(`Error: ${e}`);
+      setOutput({ path: result });
+      setSavedCrop(crop);
+    } catch (e) {
+      setOutput({ error: String(e) });
     } finally {
       setSaving(false);
     }
   };
+
+  function changeAspect(value: string) {
+    setAspect(value);
+    if (crop && value !== "free") {
+      const [aw, ah] = value.split(":").map(Number);
+      const width = Math.min(crop.w, (imageSize.h - crop.y) * aw / ah);
+      setCrop({ ...crop, w: width, h: width * ah / aw });
+    }
+  }
 
   const cropW = crop ? Math.round(crop.w) : 0;
   const cropH = crop ? Math.round(crop.h) : 0;
@@ -335,7 +347,7 @@ export function ImageCropper() {
       {/* Canvas */}
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0, borderRight: "1px solid var(--border)" }}>
         <div className="row between center" style={{ padding: "10px 16px", flexShrink: 0 }}>
-          <button className="wwk-btn" onClick={handleLoadImage}>📁 Load Image</button>
+          <button className="wwk-btn" disabled={saving} onClick={handleLoadImage}>📁 Load Image</button>
           {imageLoaded && (
             <span className="mono dim tnum" style={{ fontSize: 11 }}>
               {imageSize.w}×{imageSize.h}
@@ -365,16 +377,15 @@ export function ImageCropper() {
       {/* Controls */}
       <div className="wwk-panel">
         <div className="wwk-panel-scroll" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <Section title="Aspect Ratio">
-            <PillSelector options={ASPECT_OPTIONS} value={aspect} onChange={(v) => {
-              setAspect(v);
-              if (crop && v !== "free") {
-                const [aw, ah] = v.split(":").map(Number);
-                const ratio = aw / ah;
-                const newH = crop.w / ratio;
-                setCrop({ ...crop, h: newH });
-              }
+          <Presets tool="crop" disabled={saving} draft={{ aspect, format, quality }}
+            apply={o => {
+              changeAspect(o.aspect);
+              setQuality(o.quality);
+              setFormat(o.format);
+              setOutput(null);
             }} />
+          <Section title="Aspect Ratio">
+            <PillSelector options={ASPECT_OPTIONS} value={aspect} onChange={changeAspect} />
           </Section>
 
           <Section title="Crop Region">
@@ -439,11 +450,9 @@ export function ImageCropper() {
         </div>
 
         <div className="wwk-panel-pinned">
-          {savedPath && (
-            <div className="mono dim" style={{ fontSize: 11, marginBottom: 10, wordBreak: "break-all" }}>
-              {savedPath.startsWith("Error") ? <span style={{ color: "var(--error)" }}>{savedPath}</span> : <>Saved: {savedPath}</>}
-            </div>
-          )}
+          {output && "error" in output && <div className="mono ws-save-error">Error: {output.error}</div>}
+          {/* Edits create a new rectangle, even if they happen during a save. */}
+          {output && "path" in output && crop === savedCrop && <SendTo source="crop" paths={[output.path]} />}
           <div className="row gap-2">
             <button className="wwk-btn" onClick={() => {
               if (imageRef.current) setCrop({ x: 0, y: 0, w: imageRef.current.width, h: imageRef.current.height });

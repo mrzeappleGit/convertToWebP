@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { beforeEach } from "vitest";
+import pkg from "../package.json";
 
 // Mock Tauri APIs
 Object.defineProperty(window, "__TAURI_INTERNALS__", { value: undefined });
@@ -24,7 +25,11 @@ const mockCtx = {
   fillStyle: "", strokeStyle: "", lineWidth: 1,
   canvas: { width: 600, height: 400 },
 };
-HTMLCanvasElement.prototype.getContext = (() => mockCtx) as any;
+HTMLCanvasElement.prototype.getContext = (() => mockCtx) as unknown as HTMLCanvasElement["getContext"];
 
 // Tools persist options to localStorage; don't let one test's choices leak into the next
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  // Most tests exercise a returning user's workspace. Release tests clear this marker.
+  localStorage.setItem("cipherloom.whats-new.version", pkg.version);
+});

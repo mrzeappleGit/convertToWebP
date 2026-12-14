@@ -1,12 +1,18 @@
+import { Presets } from "../automation/Presets";
 import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
-import { invoke } from "../invoke";
+import { queueManual } from "./creativeJobs";
 import { usePersistentState } from "../useSettings";
+import { useVideoPaths } from "./useVideoPaths";
+import type { Input } from "../workspace/catalog";
+import { useToolStatus } from "../workspace/session";
+import { useDesktopEvent } from "../workspace/desktop";
+import { SendTo } from "../workspace/SendTo";
 
 const V_CODECS: Record<string, string[]> = { mp4: ["H.264", "H.265 (HEVC)"], webm: ["VP9"] };
 const V_MAP: Record<string, string> = { "H.264": "libx264", "H.265 (HEVC)": "libx265", "VP9": "libvpx-vp9" };
-const A_CODECS = ["AAC", "Opus"];
+const A_CODECS: Record<string, string[]> = { mp4: ["AAC", "Opus"], webm: ["Opus"] };
 const A_MAP: Record<string, string> = { AAC: "aac", Opus: "libopus" };
 const CRF_DEF: Record<string, number> = { "H.264": 23, "H.265 (HEVC)": 28, VP9: 31 };
 
@@ -19,21 +25,21 @@ export function VideoConverter() {
   const [crf, setCrf] = usePersistentState("cipherloom.video.crf", 23);
   const [res, setRes] = usePersistentState("cipherloom.video.res", "original");
   const [converting, setConverting] = useState(false);
+  const [output, setOutput] = useState("");
   const [progress, setProgress] = useState(0);
   const [log, setLog] = useState<string[]>([]);
   const logEnd = useRef<HTMLDivElement>(null);
+  const audioChoices = A_CODECS[fmt] ?? A_CODECS.mp4;
+  // Older versions offered AAC for WebM. Repair the saved choice before it can be used.
+  if (!audioChoices.includes(ac)) setAc(audioChoices[0]);
 
-  useEffect(() => {
-    const unlisteners: (() => void)[] = [];
-    (async () => {
-      if (window.__TAURI_INTERNALS__) {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlisteners.push(await listen<string>("ffmpeg-log", e => setLog(p => [...p, e.payload])));
-        unlisteners.push(await listen<number>("ffmpeg-log-progress", e => setProgress(Math.round(e.payload))));
-      }
-    })();
-    return () => unlisteners.forEach(u => u());
-  }, []);
+  const currentJob = useRef("");
+  useDesktopEvent<[string, string]>("ffmpeg-log", ([job, line]) => {
+    if (currentJob.current === job) setLog(p => [...p, line]);
+  });
+  useDesktopEvent<[string, number]>("ffmpeg-log-progress", ([job, percent]) => {
+    if (currentJob.current === job) setProgress(Math.round(percent));
+  });
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
   const onFmtChange = (f: string) => {
@@ -44,42 +50,56 @@ export function VideoConverter() {
     setAc(f === "webm" ? "Opus" : "AAC");
   };
 
-  const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
-    const cmd = type === "folder" ? "pick_folder" : "pick_file";
-    const a = type === "folder" ? { title: "Output folder" } : {
-      title: "Select video", filters: [{ name: "Video", extensions: ["mp4","webm","avi","mkv","mov","flv","wmv"] }],
-    };
-    const p = await invoke<string | null>(cmd, a);
-    if (p) setter(p);
-  };
+  const { source, pending, browseVideo, browseDestination } = useVideoPaths(setDest, async input => {
+    setSrc(input?.path ?? "");
+    setOutput("");
+    setLog([]);
+    setProgress(0);
+  });
+  const field = source.field(src);
+  const busy = pending || converting;
+  useToolStatus(busy, false);
 
-  const handleConvert = async () => {
-    if (!src) return;
+  const handleConvert = async (input?: Input) => {
+    const path = input?.path ?? src;
+    if (!path || busy) return;
     setConverting(true); setProgress(0); setLog(["Starting FFmpeg…"]);
+    setOutput("");
     try {
-      const r = await invoke<string>("convert_video", {
-        args: { sourcePath: src, destPath: dest, format: fmt, videoCodec: V_MAP[vc], audioCodec: A_MAP[ac], crf, resolution: res },
-      });
+      const r = await queueManual<string>("convert_video", {
+        args: { sourcePath: path, destPath: dest, format: fmt, videoCodec: V_MAP[vc], audioCodec: A_MAP[ac], crf, resolution: res },
+      }, undefined, (_, id) => { currentJob.current = id; });
       setProgress(100);
+      setOutput(r);
       setLog(p => [...p, `\n✓ Done: ${r}`]);
-    } catch (e: any) { setLog(p => [...p, `\n✕ Error: ${e}`]); }
-    finally { setConverting(false); }
+    } catch (e) { setLog(p => [...p, `\n✕ Error: ${e}`]); }
+    finally { currentJob.current = ""; setConverting(false); }
   };
 
   return (
     <div className="wwk-twocol">
       <div className="wwk-panel">
         <div className="wwk-panel-scroll">
+          <Presets tool="video" disabled={busy} draft={{ fmt, vc, ac, crf, res }}
+            apply={o => {
+              setFmt(o.fmt);
+              setVc(o.vc);
+              setAc(o.ac);
+              setCrf(o.crf);
+              setRes(o.res);
+              setOutput("");
+              setProgress(0);
+            }} />
           <Section title="Source Video">
             <div className="wwk-field-row">
-              <input className="wwk-input" value={src} onChange={e => setSrc(e.target.value)} placeholder="Select a video file…" />
-              <button className="wwk-btn" onClick={() => browse("file", setSrc)}>📁 Browse</button>
+              <input className="wwk-input" {...field} disabled={busy} placeholder="Select a video file…" />
+              <button className="wwk-btn" disabled={busy} onClick={browseVideo}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Destination">
             <div className="wwk-field-row">
               <input className="wwk-input" value={dest} onChange={e => setDest(e.target.value)} placeholder="Same as source…" />
-              <button className="wwk-btn" onClick={() => browse("folder", setDest)}>📁 Browse</button>
+              <button className="wwk-btn" disabled={busy} onClick={browseDestination}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Format">
@@ -96,7 +116,7 @@ export function VideoConverter() {
             <div className="wwk-field">
               <span className="wwk-label">Audio codec</span>
               <select className="wwk-input" style={{ cursor: "pointer" }} value={ac} onChange={e => setAc(e.target.value)}>
-                {A_CODECS.map(c => <option key={c}>{c}</option>)}
+                {audioChoices.map(c => <option key={c}>{c}</option>)}
               </select>
             </div>
             <div className="wwk-field">
@@ -115,14 +135,16 @@ export function VideoConverter() {
         </div>
         <div className="wwk-panel-pinned">
           <div className="row between center" style={{ marginBottom: 10, fontSize: 11.5 }}>
-            <span className="dim">{converting ? "Converting…" : progress === 100 ? "Done" : "Ready to convert"}</span>
+            <span className="dim">{converting ? "Converting…" : output ? "Done" : "Ready to convert"}</span>
             {progress > 0 && <span className="mono dim tnum">{progress}%</span>}
           </div>
           <div className="wwk-progress" style={{ marginBottom: 12 }} role="progressbar"
             aria-label="Conversion progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
             <div className="wwk-progress-fill" style={{ width: `${progress}%` }} />
           </div>
-          <button className="wwk-btn primary block lg" onClick={handleConvert} disabled={converting || !src}>
+          {output && source.draftPath === undefined && <SendTo source="video" paths={[output]} />}
+          <button className="wwk-btn primary block lg" disabled={busy || !field.value}
+            onMouseDown={source.keepFocus} onClick={() => source.run(handleConvert)}>
             ▶ {converting ? "Converting…" : "Convert"}
           </button>
         </div>

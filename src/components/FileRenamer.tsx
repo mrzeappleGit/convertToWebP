@@ -1,8 +1,12 @@
+import { Presets } from "../automation/Presets";
 import { useState } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { useSourcePath } from "../workspace/inputs";
+import type { Input } from "../workspace/catalog";
+import { usePending, useToolStatus } from "../workspace/session";
 
 const CASE_OPTIONS = ["original", "lowercase", "UPPERCASE", "Title Case"];
 
@@ -27,36 +31,58 @@ export function FileRenamer() {
   const [caseMode, setCaseMode] = usePersistentState("cipherloom.renamer.caseMode", "original");
   const [previewItems, setPreviewItems] = useState<PreviewItem[]>([]);
   const [stats, setStats] = useState({ ready: 0, modified: 0, errors: 0 });
+  const [pending, track] = usePending();
+  useToolStatus(pending, false);
 
-  const args = () => ({ folderPath, singleFilePath: filePath, prefix, suffix, slug, caseMode });
+  const source = useSourcePath(async input => {
+    setFolderPath(input?.kind === "folder" ? input.path : "");
+    setFilePath(input?.kind === "file" ? input.path : "");
+    setPreviewItems([]);
+    setStats({ ready: 0, modified: 0, errors: 0 });
+  });
+  const canRename = !!(source.draftPath ?? (folderPath || filePath)).trim() && !pending;
 
-  const handlePreview = async () => {
+  const args = (input?: Input) => ({
+    folderPath: input ? (input.kind === "folder" ? input.path : "") : folderPath,
+    singleFilePath: input ? (input.kind === "file" ? input.path : "") : filePath,
+    prefix, suffix, slug, caseMode,
+  });
+
+  const handlePreview = async (input?: Input) => {
     try {
-      const items = await invoke<PreviewItem[]>("preview_rename", { args: args() });
+      const items = await invoke<PreviewItem[]>("preview_rename", { args: args(input) });
       setPreviewItems(items);
       const mod = items.filter(i => i.changed).length;
       setStats({ ready: items.length - mod, modified: mod, errors: 0 });
     } catch (e) { console.error(e); }
   };
 
-  const handleRename = async () => {
+  const handleRename = async (input?: Input) => {
     try {
-      const r = await invoke<{ modified: number; errors: number; total: number }>("execute_rename", { args: args() });
+      const r = await invoke<{ modified: number; errors: number; total: number }>("execute_rename", { args: args(input) });
       setStats({ ready: r.total - r.modified - r.errors, modified: r.modified, errors: r.errors });
       setPreviewItems([]);
     } catch (e) { console.error(e); }
   };
 
-  const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
+  const browse = async (type: "file" | "folder") => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const a = type === "folder" ? { title: "Select folder" } : { title: "Select file", filters: [{ name: "All", extensions: ["*"] }] };
-    const p = await invoke<string | null>(cmd, a);
-    if (p) setter(p);
+    return source.select(() => invoke<string | null>(cmd, a), type);
   };
 
   return (
     <div className="wwk-single">
       <div style={{ width: "100%", maxWidth: 880 }}>
+        <Presets tool="renamer" disabled={pending} draft={{ prefix, suffix, slug, caseMode }}
+          apply={o => {
+            setPrefix(o.prefix);
+            setSuffix(o.suffix);
+            setSlug(o.slug);
+            setCaseMode(o.caseMode);
+            setPreviewItems([]);
+            setStats({ ready: 0, modified: 0, errors: 0 });
+          }} />
         <Section title="Rename Options">
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <div className="wwk-field">
@@ -77,16 +103,17 @@ export function FileRenamer() {
 
         <Section title="Source">
           <div className="wwk-field-row">
-            <input className="wwk-input" value={folderPath} onChange={e => setFolderPath(e.target.value)} placeholder="Folder path…" />
-            <button className="wwk-btn" onClick={() => browse("folder", setFolderPath)}>📁 Browse</button>
+            <input className="wwk-input" {...source.field(folderPath, "folder")} disabled={pending} placeholder="Folder path…" />
+            <button className="wwk-btn" disabled={pending} onClick={() => browse("folder")}>📁 Browse</button>
           </div>
           <div style={{ height: 6 }} />
           <div className="wwk-field-row">
-            <input className="wwk-input" value={filePath} onChange={e => setFilePath(e.target.value)} placeholder="Or a single file…" />
-            <button className="wwk-btn" onClick={() => browse("file", setFilePath)}>📄 Browse</button>
+            <input className="wwk-input" {...source.field(filePath, "file")} disabled={pending} placeholder="Or a single file…" />
+            <button className="wwk-btn" disabled={pending} onClick={() => browse("file")}>📄 Browse</button>
           </div>
           <div style={{ marginTop: 10 }}>
-            <button className="wwk-btn" onClick={handlePreview}>Preview rename</button>
+            <button className="wwk-btn" disabled={pending} onMouseDown={source.keepFocus}
+              onClick={() => source.run(input => track(handlePreview(input)))}>Preview rename</button>
           </div>
         </Section>
 
@@ -114,7 +141,8 @@ export function FileRenamer() {
         )}
 
         <div className="row gap-3 center" style={{ marginTop: 8 }}>
-          <button className="wwk-btn primary lg" onClick={handleRename}>✓ Rename Files</button>
+          <button className="wwk-btn primary lg" disabled={!canRename} onMouseDown={source.keepFocus}
+            onClick={() => source.run(input => track(handleRename(input)))}>✓ Rename Files</button>
           <div className="row gap-4 center" style={{ marginLeft: "auto", fontSize: 11.5 }}>
             <span className="row gap-1 center"><span className="wwk-dot ok" /> Ready: {stats.ready}</span>
             <span className="row gap-1 center"><span className="wwk-dot active" /> Modified: {stats.modified}</span>

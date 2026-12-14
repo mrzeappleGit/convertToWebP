@@ -1,6 +1,11 @@
-import { describe, it, expect } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { queueSources } from "./queueFixture";
+import { describe, it, expect, vi } from "vitest";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { ImageConverter } from "../components/ImageConverter";
+import { invoke } from "../invoke";
+
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => vi.fn() }));
+vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 
 describe("ImageConverter", () => {
   it("renders all sections", () => {
@@ -88,8 +93,54 @@ describe("ImageConverter", () => {
     expect(btn).toBeDisabled();
   });
 
+  it("shows the savings and file count returned by the native converter", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ path: "/photo.png", kind: "file", hasImages: false })
+      .mockResolvedValueOnce([{ path: "/photo.png", name: "photo.png", size: 4096 }])
+      .mockImplementationOnce(async (_, args) => queueSources(args))
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        filesProcessed: 1, totalFiles: 1, inputSizeBytes: 4096, outputSizeBytes: 1024,
+        outputPaths: ["/out/photo.webp"],
+      }).mockResolvedValueOnce(undefined);
+    render(<ImageConverter />);
+    fireEvent.change(screen.getByPlaceholderText(/Drop a folder/), { target: { value: "/photo.png" } });
+    fireEvent.change(screen.getByPlaceholderText("Output folder"), { target: { value: "/out" } });
+    expect(invoke).not.toHaveBeenCalledWith("list_source_files", expect.anything());
+    fireEvent.blur(screen.getByPlaceholderText(/Drop a folder/));
+    await screen.findByText("photo.png");
+    fireEvent.click(screen.getByRole("button", { name: /Run/ }));
+
+    await screen.findByText("100%");
+    expect(screen.getByText(/saved 75%/)).toBeVisible();
+    expect(screen.getByText(/saved 75%/)).toHaveTextContent("1 file · saved 75% (4 KB input)");
+  });
+
   it("shows progress bar", () => {
     const { container } = render(<ImageConverter />);
     expect(container.querySelector(".wwk-progress")).toBeInTheDocument();
+  });
+
+  it("waits for a restored queue before Run, and clears the queue when the path is erased", async () => {
+    localStorage.setItem("cipherloom.converter.sourcePath", JSON.stringify("saved.jpg"));
+    localStorage.setItem("cipherloom.converter.destPath", JSON.stringify("out"));
+    let finish!: () => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve([{ name: "saved.jpg", size: 200 }]);
+    }));
+    render(<ImageConverter />);
+    const run = screen.getByRole("button", { name: /Run/ });
+    const field = screen.getByPlaceholderText(/Drop a folder/);
+    expect(run).toBeDisabled();
+    expect(field).toBeEnabled();
+    await act(async () => { finish(); });
+    expect(screen.getByText("saved.jpg")).toBeVisible();
+    expect(run).toBeEnabled();
+    fireEvent.change(field, { target: { value: "" } });
+    await act(async () => { fireEvent.blur(field); });
+    expect(screen.queryByText("saved.jpg")).toBeNull();
+    expect(field).toHaveValue("");
+    expect(localStorage.getItem("cipherloom.converter.sourcePath")).toBe(JSON.stringify(""));
+    expect(run).toBeDisabled();
   });
 });

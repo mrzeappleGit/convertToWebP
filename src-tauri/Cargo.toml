@@ -1,12 +1,12 @@
 [package]
 name = "app"
-version = "2.5.1"
+version = "3.0.0"
 description = "CipherLoom"
 authors = ["Matthew Thomas Stevens Studios LLC"]
 license = "MIT"
 repository = ""
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.94.0"
 
 [lib]
 name = "app_lib"
@@ -15,7 +15,21 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2.6.0", features = [] }
 
+# whisper-rs-sys always builds the Release CMake target. Match its MSVC
+# runtime flags in dev/test too, and avoid logging speech tokens in debug.
+[profile.dev.package.whisper-rs-sys]
+debug-assertions = false
+
 [dependencies]
+tempfile = "3"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "sync"] }
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+whisper-rs = "0.16"
+kamadak-exif = "0.6"
+crc32fast = "1"
+flate2 = "1"
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
@@ -26,6 +40,8 @@ tauri-plugin-fs = "2"
 tauri-plugin-shell = "2"
 image = { version = "0.25", features = ["webp", "png", "jpeg", "gif", "bmp", "tiff", "ico"] }
 color_quant = "1.1"
+ab_glyph = "0.2"
+fontdb = "0.23"
 png = "0.17"
 webp = "0.3"
 regex = "1"
@@ -34,3 +50,9 @@ reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
 dirs = "6"
 minisign-verify = "0.3.0"
+
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

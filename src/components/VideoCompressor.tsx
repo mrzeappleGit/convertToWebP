@@ -1,8 +1,14 @@
+import { Presets } from "../automation/Presets";
 import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
-import { invoke } from "../invoke";
+import { queueManual } from "./creativeJobs";
 import { usePersistentState } from "../useSettings";
+import { useVideoPaths } from "./useVideoPaths";
+import type { Input } from "../workspace/catalog";
+import { useToolStatus } from "../workspace/session";
+import { useDesktopEvent } from "../workspace/desktop";
+import { SendTo } from "../workspace/SendTo";
 
 const UNIT_BYTES: Record<string, number> = { MB: 1048576, GB: 1073741824 };
 
@@ -35,62 +41,64 @@ export function VideoCompressor() {
   const [log, setLog] = useState<string[]>([]);
   const logEnd = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    (async () => {
-      if (window.__TAURI_INTERNALS__) {
-        const { listen } = await import("@tauri-apps/api/event");
-        const un = await listen<string>("compress-log", e => setLog(p => [...p, e.payload]));
-        if (cancelled) un(); else unlisten = un;
-      }
-    })();
-    return () => { cancelled = true; unlisten?.(); };
-  }, []);
+  const currentJob = useRef("");
+  useDesktopEvent<[string, string]>("compress-log", ([job, line]) => {
+    if (currentJob.current === job) setLog(p => [...p, line]);
+  });
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
-  const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
-    const cmd = type === "folder" ? "pick_folder" : "pick_file";
-    const a = type === "folder" ? { title: "Output folder" } : {
-      title: "Select video", filters: [{ name: "Video", extensions: ["mp4","webm","avi","mkv","mov","flv","wmv"] }],
-    };
-    const p = await invoke<string | null>(cmd, a);
-    if (p) setter(p);
-  };
+  const { source, pending, browseVideo, browseDestination } = useVideoPaths(setDest, async input => {
+    setSrc(input?.path ?? "");
+    setLog([]);
+    setResult(null);
+    setError("");
+  });
+  const field = source.field(src);
+  const busy = pending || running;
+  useToolStatus(busy, false);
 
   const targetBytes = Math.round((Number(size) || 0) * UNIT_BYTES[unit]);
-  const canRun = !!src && targetBytes > 0 && !running;
+  const canRun = !!field.value && targetBytes > 0 && !busy;
 
-  const handleCompress = async () => {
-    if (!canRun) return;
+  const handleCompress = async (input?: Input) => {
+    const path = input?.path ?? src;
+    if (!canRun || !path) return;
     setRunning(true); setResult(null); setError("");
     setLog([`Target: ${formatSize(targetBytes)} — quality and resolution are picked automatically`]);
     try {
-      const r = await invoke<CompressResult>("compress_video", {
-        args: { sourcePath: src, destPath: dest, format: fmt, targetSizeBytes: targetBytes },
-      });
+      const r = await queueManual<CompressResult>("compress_video", {
+        args: { sourcePath: path, destPath: dest, format: fmt, targetSizeBytes: targetBytes },
+      }, undefined, (_, id) => { currentJob.current = id; });
       setResult(r);
       setLog(p => [...p, `\n✓ Done: ${r.outputPath}`]);
     } catch (e) {
       setError(String(e));
       setLog(p => [...p, `\n✕ Error: ${e}`]);
-    } finally { setRunning(false); }
+    } finally { currentJob.current = ""; setRunning(false); }
   };
 
   return (
     <div className="wwk-twocol">
       <div className="wwk-panel">
         <div className="wwk-panel-scroll">
+          <Presets tool="vcompress" disabled={busy} draft={{ fmt, size, unit }}
+            apply={o => {
+              setFmt(o.fmt);
+              setSize(o.size);
+              setUnit(o.unit);
+              setResult(null);
+              setError("");
+            }} />
           <Section title="Source Video">
             <div className="wwk-field-row">
-              <input className="wwk-input" value={src} onChange={e => setSrc(e.target.value)} placeholder="Select a video file…" />
-              <button className="wwk-btn" onClick={() => browse("file", setSrc)}>📁 Browse</button>
+              <input className="wwk-input" {...field} disabled={busy} placeholder="Select a video file…" />
+              <button className="wwk-btn" disabled={busy} onClick={browseVideo}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Destination">
             <div className="wwk-field-row">
               <input className="wwk-input" value={dest} onChange={e => setDest(e.target.value)} placeholder="Same as source…" />
-              <button className="wwk-btn" onClick={() => browse("folder", setDest)}>📁 Browse</button>
+              <button className="wwk-btn" disabled={busy} onClick={browseDestination}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Format">
@@ -129,7 +137,9 @@ export function VideoCompressor() {
           )}
         </div>
         <div className="wwk-panel-pinned">
-          <button className="wwk-btn primary block lg" onClick={handleCompress} disabled={!canRun}>
+          {result && source.draftPath === undefined && <SendTo source="vcompress" paths={[result.outputPath]} />}
+          <button className="wwk-btn primary block lg" disabled={!canRun}
+            onMouseDown={source.keepFocus} onClick={() => source.run(handleCompress)}>
             🗜 {running ? "Compressing…" : "Compress"}
           </button>
         </div>

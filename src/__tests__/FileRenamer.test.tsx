@@ -1,8 +1,27 @@
-import { describe, it, expect } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { FileRenamer } from "../components/FileRenamer";
+import { invoke } from "../invoke";
+
+vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 
 describe("FileRenamer", () => {
+  it("clears the saved folder and preview on blur and disables renaming the previous source", async () => {
+    localStorage.setItem("cipherloom.renamer.folderPath", JSON.stringify("photos"));
+    vi.mocked(invoke).mockResolvedValueOnce([{ original: "a", renamed: "a-new", changed: true }]);
+    render(<FileRenamer />);
+    fireEvent.click(screen.getByText("Preview rename"));
+    await screen.findByText("a-new");
+    const field = screen.getByPlaceholderText(/Folder path/);
+    fireEvent.change(field, { target: { value: "" } });
+    await act(async () => { fireEvent.blur(field); });
+    expect(field).toHaveValue("");
+    expect(screen.queryByText("a-new")).toBeNull();
+    expect(screen.getByText(/Rename Files/)).toBeDisabled();
+    expect(localStorage.getItem("cipherloom.renamer.folderPath")).toBe(JSON.stringify(""));
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
   it("renders rename options section", () => {
     render(<FileRenamer />);
     expect(screen.getByText("Rename Options")).toBeInTheDocument();

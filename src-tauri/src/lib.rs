@@ -1,13 +1,32 @@
+mod assets;
+mod brand;
+mod library;
+mod background;
+mod models;
+mod jobs;
+mod queue;
+mod shortcut;
+mod watch;
+mod workflow;
+mod capture;
+mod screenshot;
+mod variants;
+mod watermark;
+mod captions;
+mod exports;
+mod metadata;
+mod media;
+mod trim;
+mod audio_convert;
+mod updates;
 use std::path::{Path, PathBuf};
 use std::fs;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::io::{BufRead, BufReader};
 use serde::{Deserialize, Serialize};
 use regex::Regex;
 use base64::Engine;
-use tauri::{Manager, Emitter};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+use tauri::Manager;
 
 // ── File picker commands ─────────────────────────────────────────
 
@@ -115,6 +134,37 @@ struct FileInfo {
     size: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputInfo {
+    path: String,
+    kind: &'static str,
+    has_images: bool,
+}
+
+#[tauri::command]
+fn inspect_input(path: String) -> Result<InputInfo, String> {
+    let metadata = fs::metadata(&path)
+        .map_err(|e| format!("Can't access {path}. Check the path and permissions. {e}"))?;
+    if metadata.is_file() {
+        fs::File::open(&path).map_err(|e| format!("Can't read {path}. Check file permissions. {e}"))?;
+        return Ok(InputInfo { path, kind: "file", has_images: false });
+    }
+    if !metadata.is_dir() {
+        return Err(format!("Unsupported input {path}. Choose a regular file or folder."));
+    }
+
+    let read_error = |e| format!("Can't read folder {path}. Check folder permissions. {e}");
+    let mut has_images = false;
+    for entry in fs::read_dir(&path).map_err(read_error)? {
+        if is_image_file(&entry.map_err(read_error)?.path()) {
+            has_images = true;
+            break;
+        }
+    }
+    Ok(InputInfo { path, kind: "folder", has_images })
+}
+
 // ── Image conversion ─────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -141,32 +191,44 @@ struct ConvertResult {
     total_files: u32,
     input_size_bytes: u64,
     output_size_bytes: u64,
+    output_paths: Vec<String>,
 }
 
 #[tauri::command]
-async fn convert_images(app: tauri::AppHandle, args: ConvertImageArgs) -> Result<ConvertResult, String> {
+async fn convert_images(app: tauri::AppHandle, args: ConvertImageArgs, job: String) -> Result<ConvertResult, String> {
+    let task = jobs::Job::start(&app, job)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if !Path::new(&args.source_path).is_file() {
+            return Err("Source changed. Start a fresh run.".into());
+        }
+        convert_batch(args, &task, |_, _, _| {})
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn convert_batch(
+    args: ConvertImageArgs,
+    task: &jobs::Job,
+    progress: impl Fn(usize, usize, &str),
+) -> Result<ConvertResult, String> {
     let source = Path::new(&args.source_path);
     let dest = PathBuf::from(&args.dest_path);
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
 
     let files = gather_image_files(source)?;
     let total = files.len();
-    let mut completed = 0u32;
+    let mut output_paths = Vec::with_capacity(total);
     let mut total_input_size = 0u64;
     let mut total_output_size = 0u64;
 
     let q = if args.compress { args.quality } else { 100 };
 
     for (i, file_path) in files.iter().enumerate() {
-        let fname = file_path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        app.emit("convert-progress", serde_json::json!({
-            "current": i + 1,
-            "total": total,
-            "file": fname,
-        })).ok();
+        let fname = file_path.file_name().unwrap_or_default().to_string_lossy();
+        progress(i + 1, total, &fname);
         let input_size = fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
         total_input_size += input_size;
 
+        task.check_sources()?;
         let mut img = image::open(file_path)
             .map_err(|e| format!("Failed to open {}: {}", file_path.display(), e))?;
 
@@ -181,24 +243,29 @@ async fn convert_images(app: tauri::AppHandle, args: ConvertImageArgs) -> Result
         let ext = map_format_ext(&args.format);
         let out_path = dest.join(format!("{}.{}", out_name, ext));
 
-        if let Some(target) = args.target_size_bytes.filter(|t| *t > 0) {
-            let data = fit_image_to_target(&img, &args.format, target)
-                .map_err(|e| format!("{}: {}", fname, e))?;
-            fs::write(&out_path, &data).map_err(|e| e.to_string())?;
+        task.check()?;
+        task.progress(0.4);
+        let data = if let Some(target) = args.target_size_bytes.filter(|t| *t > 0) {
+            fit_image_to_target(&img, &args.format, target)
+                .map_err(|e| format!("{}: {}", fname, e))?
         } else {
-            save_image(&img, &out_path, &args.format, q)?;
-        }
+            encode_image_to_memory(&img, &args.format, q)?
+        };
 
-        let output_size = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
-        total_output_size += output_size;
-        completed += 1;
+        use std::io::Write;
+        task.check()?;
+        let mut stage = media::stage(&out_path)?;
+        stage.write_all(&data).map_err(|e| e.to_string())?;
+        total_output_size += data.len() as u64;
+        output_paths.push(task.publish(stage, &out_path)?);
     }
 
     Ok(ConvertResult {
-        files_processed: completed,
+        files_processed: output_paths.len() as u32,
         total_files: total as u32,
         input_size_bytes: total_input_size,
         output_size_bytes: total_output_size,
+        output_paths,
     })
 }
 
@@ -215,8 +282,14 @@ fn list_source_files(source_path: String) -> Result<Vec<FileInfo>, String> {
     }).collect())
 }
 
-fn gather_image_files(path: &Path) -> Result<Vec<PathBuf>, String> {
+fn is_image_file(path: &Path) -> bool {
     let exts = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp", "ico", "avif"];
+    path.extension().and_then(|e| e.to_str())
+        .is_some_and(|ext| exts.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+        && path.is_file()
+}
+
+fn gather_image_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     if path.is_file() {
         files.push(path.to_path_buf());
@@ -224,12 +297,8 @@ fn gather_image_files(path: &Path) -> Result<Vec<PathBuf>, String> {
         for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let p = entry.path();
-            if p.is_file() {
-                if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-                    if exts.contains(&ext.to_lowercase().as_str()) {
-                        files.push(p);
-                    }
-                }
+            if is_image_file(&p) {
+                files.push(p);
             }
         }
     }
@@ -422,6 +491,18 @@ fn format_bytes(bytes: u64) -> String {
 
 // ── File renaming ────────────────────────────────────────────────
 
+#[derive(Clone, Copy, Deserialize)]
+pub(crate) enum RenameCase {
+    #[serde(rename = "original", alias = "")]
+    Original,
+    #[serde(rename = "lowercase", alias = "lower")]
+    Lower,
+    #[serde(rename = "UPPERCASE", alias = "upper")]
+    Upper,
+    #[serde(rename = "Title Case", alias = "title")]
+    Title,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RenameArgs {
@@ -430,7 +511,7 @@ struct RenameArgs {
     prefix: String,
     suffix: String,
     slug: bool,
-    case_mode: String,
+    case_mode: RenameCase,
 }
 
 #[derive(Serialize)]
@@ -464,16 +545,62 @@ fn execute_rename(args: RenameArgs) -> Result<RenameResult, String> {
     let mut modified = 0u32;
     let mut errors = 0u32;
     for p in &files {
-        let original = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let renamed = compute_new_name(&original, &args);
+        let Some(original) = p.file_name().and_then(|s| s.to_str()) else {
+            errors += 1;
+            continue;
+        };
+        let renamed = compute_new_name(original, &args);
         if original != renamed {
-            match fs::rename(p, p.with_file_name(&renamed)) {
-                Ok(_) => modified += 1,
-                Err(_) => errors += 1,
+            if safe_filename(&renamed) && rename_noreplace(p, &p.with_file_name(&renamed)).is_ok() {
+                modified += 1;
+            } else {
+                errors += 1;
             }
         }
     }
     Ok(RenameResult { modified, errors, total: files.len() as u32 })
+}
+
+// Validate with Windows rules even on Unix. In particular, never pass a
+// prefix, path separator or alternate stream to Path::with_file_name.
+fn safe_filename(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && name.encode_utf16().count() <= 255
+        && !name.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+        && !matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        && !((base.starts_with("LPT") || base.starts_with("COM"))
+            && base.chars().count() == 4
+            && base.ends_with(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³']))
+}
+
+// Let the filesystem distinguish case-only renames from collisions without
+// a check-then-rename race. std::fs::rename enables replacement.
+#[cfg(windows)]
+fn rename_noreplace(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (source, target) = (wide(source), wide(target));
+    // SAFETY: both buffers are NUL-terminated and live through the call.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn rename_noreplace(source: &Path, target: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn rename_noreplace(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::hard_link(source, target)?;
+    fs::remove_file(source)
 }
 
 fn gather_rename_files(folder: &str, single: &str) -> Result<Vec<PathBuf>, String> {
@@ -509,17 +636,17 @@ fn compute_new_name(filename: &str, args: &RenameArgs) -> String {
         name = re2.replace_all(&name, "-").to_string();
         name = re3.replace_all(&name, "").to_string();
     }
-    name = match args.case_mode.as_str() {
-        "lower" => name.to_lowercase(),
-        "upper" => name.to_uppercase(),
-        "title" => name.replace('-', " ").split_whitespace().map(|w| {
+    name = match args.case_mode {
+        RenameCase::Lower => name.to_lowercase(),
+        RenameCase::Upper => name.to_uppercase(),
+        RenameCase::Title => name.replace('-', " ").split_whitespace().map(|w| {
             let mut c = w.chars();
             match c.next() {
                 None => String::new(),
                 Some(f) => f.to_uppercase().to_string() + &c.as_str().to_lowercase(),
             }
         }).collect::<Vec<_>>().join("-"),
-        _ => if args.slug { name.to_lowercase() } else { name },
+        RenameCase::Original => if args.slug { name.to_lowercase() } else { name },
     };
     if !args.prefix.is_empty() { name = format!("{}{}", args.prefix, name); }
     if !args.suffix.is_empty() { name = format!("{}{}", name, args.suffix); }
@@ -552,8 +679,14 @@ struct VideoConvertArgs {
 }
 
 #[tauri::command]
-async fn convert_video(app: tauri::AppHandle, args: VideoConvertArgs) -> Result<String, String> {
-    let ffmpeg = find_ffmpeg(&app)?;
+async fn convert_video(app: tauri::AppHandle, args: VideoConvertArgs, job: String) -> Result<String, String> {
+    let task = jobs::Job::start(&app, job)?;
+    tauri::async_runtime::spawn_blocking(move || convert_video_file(&find_ffmpeg(&app)?, args, &task))
+        .await.map_err(|e| e.to_string())?
+}
+
+fn convert_video_file(ffmpeg: &Path, args: VideoConvertArgs, task: &jobs::Job) -> Result<String, String> {
+    task.check_sources()?;
     let source = PathBuf::from(&args.source_path);
     let stem = source.file_stem().unwrap_or_default().to_string_lossy();
     let dest_dir = if args.dest_path.is_empty() {
@@ -578,10 +711,11 @@ async fn convert_video(app: tauri::AppHandle, args: VideoConvertArgs) -> Result<
         _ => {}
     }
 
-    cmd_args.extend(["-y".into(), output.to_string_lossy().to_string()]);
+    let stage = media::stage(&output)?;
+    cmd_args.extend(["-f".into(), args.format, "-y".into(), stage.path().to_string_lossy().to_string()]);
 
-    run_ffmpeg_streaming(&app, &ffmpeg, &cmd_args, "ffmpeg-log")?;
-    Ok(output.to_string_lossy().to_string())
+    run_ffmpeg_streaming(ffmpeg, &cmd_args, "ffmpeg-log", task, 0., 1.)?;
+    task.publish(stage, &output)
 }
 
 /// Parse an FFmpeg `HH:MM:SS.xx` timestamp into seconds.
@@ -600,46 +734,38 @@ fn ffmpeg_progress(line: &str, duration_secs: f64) -> Option<f64> {
 
 /// Run FFmpeg, streaming its stderr to the given frontend event channel and
 /// percent-done to `<event>-progress`.
-fn run_ffmpeg_streaming(app: &tauri::AppHandle, ffmpeg: &Path, args: &[String], event: &str) -> Result<(), String> {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    { cmd.creation_flags(0x08000000); } // CREATE_NO_WINDOW
-    let mut child = cmd.spawn()
-        .map_err(|e| format!("Failed to start FFmpeg: {}", e))?;
-
-    if let Some(stderr) = child.stderr.take() {
-        let app_handle = app.clone();
-        let event = event.to_string();
-        let progress_event = format!("{}-progress", event);
-        std::thread::spawn(move || {
+fn run_ffmpeg_streaming(
+    ffmpeg: &Path, args: &[String], event: &str,
+    task: &jobs::Job, offset: f64, span: f64,
+) -> Result<(), String> {
+    task.check_sources()?;
+    let mut cmd = media::ffmpeg_command(ffmpeg);
+    let mut child = cmd.args(args).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
+        .map_err(|e| format!("Failed to start FFmpeg: {e}"))?;
+    let stderr = child.stderr.take().unwrap();
+    let status = std::thread::scope(|scope| {
+        scope.spawn(move || {
             let mut duration_secs = 0.0;
-            // FFmpeg redraws its status line with \r, so split on that too to see it live
-            for chunk in BufReader::new(stderr).split(b'\r').flatten() {
+            for chunk in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
                 for line in String::from_utf8_lossy(&chunk).lines() {
-                    if duration_secs == 0.0 {
-                        if let Some(d) = line.split("Duration:").nth(1).and_then(|r| parse_hms(r.split(',').next()?)) {
-                            duration_secs = d;
-                        }
+                    if task.cancelled() { continue; }
+                    if let Some(d) = line.split("Duration:").nth(1).and_then(|r| parse_hms(r.split(',').next()?)) {
+                        duration_secs = d;
                     }
-                    if line.starts_with("frame=") || line.starts_with("size=") {
-                        if let Some(pct) = ffmpeg_progress(line, duration_secs) {
-                            let _ = app_handle.emit(&progress_event, pct);
-                        }
+                    if let Some(pct) = ffmpeg_progress(line, duration_secs) {
+                        task.progress(offset + span * pct / 100.);
+                        task.emit(&format!("{event}-progress"), pct);
                     } else if !line.is_empty() {
-                        let _ = app_handle.emit(&event, line);
+                        task.emit(event, line);
                     }
                 }
             }
         });
-    }
-
-    let status = child.wait().map_err(|e| format!("FFmpeg error: {}", e))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("FFmpeg exited with code {}", status.code().unwrap_or(-1)))
-    }
+        task.wait_child(&mut child)
+    })?;
+    task.check()?;
+    if !status.success() { return Err(format!("FFmpeg exited with code {}", status.code().unwrap_or(-1))); }
+    Ok(())
 }
 
 // ── Video compression to a target size ───────────────────────────
@@ -671,17 +797,17 @@ struct VideoProbe {
     width: u32,
     height: u32,
     has_audio: bool,
+    display_width: u32,
+    display_height: u32,
 }
 
 /// Read duration, dimensions and audio presence by parsing `ffmpeg -i` output.
 /// (ffprobe is not bundled, but ffmpeg prints the same stream info to stderr.)
 fn probe_video(ffmpeg: &Path, source: &str) -> Result<VideoProbe, String> {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-i", source])
+    let mut cmd = media::ffmpeg_command(ffmpeg);
+    cmd.args(["-i", source])
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    { cmd.creation_flags(0x08000000); } // CREATE_NO_WINDOW
     // ffmpeg exits non-zero here (no output file given) — only the stderr matters
     let out = cmd.output().map_err(|e| format!("Failed to run FFmpeg: {}", e))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -702,7 +828,10 @@ fn parse_probe_output(stderr: &str) -> Result<VideoProbe, String> {
     let mut width = 0u32;
     let mut height = 0u32;
     let dim_re = Regex::new(r"(\d{2,5})x(\d{2,5})").unwrap();
-    for line in stderr.lines() {
+    let mut lines = stderr.lines();
+    let mut display_width = 0;
+    let mut display_height = 0;
+    while let Some(line) = lines.next() {
         // Embedded cover art (mp3/m4a "attached pic") is not a real video stream
         if line.contains("Video:") && !line.contains("attached pic") {
             for c in dim_re.captures_iter(line) {
@@ -711,6 +840,7 @@ fn parse_probe_output(stderr: &str) -> Result<VideoProbe, String> {
                 if w >= 16 && hh >= 16 {
                     width = w;
                     height = hh;
+                    (display_width, display_height) = media::display_size(w, hh, line, lines.by_ref());
                     break;
                 }
             }
@@ -721,7 +851,7 @@ fn parse_probe_output(stderr: &str) -> Result<VideoProbe, String> {
         return Err("No video stream found in this file".into());
     }
     let has_audio = stderr.lines().any(|l| l.contains("Audio:"));
-    Ok(VideoProbe { duration_secs, width, height, has_audio })
+    Ok(VideoProbe { duration_secs, width, height, has_audio, display_width, display_height })
 }
 
 /// Highest resolution that still looks reasonable at the given video bitrate.
@@ -736,15 +866,22 @@ fn auto_cap_height(video_kbps: f64) -> u32 {
 }
 
 #[tauri::command]
-async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Result<CompressVideoResult, String> {
-    let ffmpeg = find_ffmpeg(&app)?;
+async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs, job: String) -> Result<CompressVideoResult, String> {
+    let task = jobs::Job::start(&app, job)?;
+    tauri::async_runtime::spawn_blocking(move || compress_video_file(&find_ffmpeg(&app)?, args, &task))
+        .await.map_err(|e| e.to_string())?
+}
+
+fn compress_video_file(ffmpeg: &Path, args: CompressVideoArgs, task: &jobs::Job) -> Result<CompressVideoResult, String> {
+    task.check_sources()?;
     let source = PathBuf::from(&args.source_path);
     if !source.is_file() {
         return Err(format!("Source file not found: {}", args.source_path));
     }
     let input_size = fs::metadata(&source).map(|m| m.len()).unwrap_or(0);
 
-    app.emit("compress-log", "Analyzing source video…").ok();
+    let log = |line: &str| task.emit("compress-log", line);
+    log("Analyzing source video…");
     let probe = probe_video(&ffmpeg, &args.source_path)?;
     if probe.duration_secs <= 0.0 {
         return Err("Could not determine video duration".into());
@@ -803,28 +940,19 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
         PathBuf::from(&args.dest_path)
     };
     fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let mut output = dest_dir.join(format!("{}_compressed.{}", stem, args.format));
-    let mut n = 2u32;
-    while output.exists() {
-        output = dest_dir.join(format!("{}_compressed_{}.{}", stem, n, args.format));
-        n += 1;
-    }
-
-    // Unique per invocation, not just per process — concurrent jobs must not share stats
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COMPRESS_SEQ: AtomicU64 = AtomicU64::new(0);
-    let seq = COMPRESS_SEQ.fetch_add(1, Ordering::Relaxed);
-    let passlog = std::env::temp_dir().join(format!("cipherloom_2pass_{}_{}", std::process::id(), seq));
-    let plog = passlog.to_string_lossy().to_string();
+    let output = dest_dir.join(format!("{}_compressed.{}", stem, args.format));
+    let stage = media::stage(&output)?;
+    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let plog = scratch.path().join("pass").to_string_lossy().into_owned();
     let vb = format!("{}k", video_kbps.round() as u64);
 
-    app.emit("compress-log", format!(
+    log(&format!(
         "Plan: video {} kbps · audio {} kbps · resolution {} · two-pass {}",
         video_kbps.round(), audio_kbps, res_label, vcodec
-    )).ok();
+    ));
 
     // Pass 1 — analysis only, no output file
-    app.emit("compress-log", "── Pass 1/2 ──").ok();
+    log("── Pass 1/2 ──");
     let mut p1: Vec<String> = vec![
         "-y".into(), "-i".into(), args.source_path.clone(),
         "-map".into(), "0:V:0".into(),
@@ -836,14 +964,10 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
         p1.extend(["-row-mt".into(), "1".into(), "-cpu-used".into(), "4".into()]);
     }
     p1.extend(["-an".into(), "-f".into(), "null".into(), "-".into()]);
-    let r1 = run_ffmpeg_streaming(&app, &ffmpeg, &p1, "compress-log");
-    if r1.is_err() {
-        cleanup_passlogs(&plog);
-        r1?;
-    }
+    run_ffmpeg_streaming(ffmpeg, &p1, "compress-log", task, 0., 0.5)?;
 
     // Pass 2 — actual encode
-    app.emit("compress-log", "── Pass 2/2 ──").ok();
+    log("── Pass 2/2 ──");
     let mut p2: Vec<String> = vec![
         "-y".into(), "-i".into(), args.source_path.clone(),
         "-map".into(), "0:V:0".into(),
@@ -874,14 +998,11 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
     } else {
         p2.push("-an".into());
     }
-    p2.push(output.to_string_lossy().to_string());
-    let r2 = run_ffmpeg_streaming(&app, &ffmpeg, &p2, "compress-log");
-    cleanup_passlogs(&plog);
-    r2?;
-
-    let output_size = fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
+    p2.extend(["-f".into(), args.format, stage.path().to_string_lossy().into_owned()]);
+    run_ffmpeg_streaming(ffmpeg, &p2, "compress-log", task, 0.5, 0.5)?;
+    let output_size = stage.as_file().metadata().map_err(|e| e.to_string())?.len();
     Ok(CompressVideoResult {
-        output_path: output.to_string_lossy().to_string(),
+        output_path: task.publish(stage, &output)?,
         input_size_bytes: input_size,
         output_size_bytes: output_size,
         target_size_bytes: args.target_size_bytes,
@@ -890,13 +1011,6 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
         resolution: res_label,
         duration_secs: probe.duration_secs,
     })
-}
-
-fn cleanup_passlogs(plog_prefix: &str) {
-    // x264 writes "<prefix>-0.log" (+ ".mbtree"); libvpx writes "<prefix>-0.log"
-    for suffix in ["-0.log", "-0.log.mbtree", "-0.log.temp", "-0.log.mbtree.temp"] {
-        let _ = fs::remove_file(format!("{}{}", plog_prefix, suffix));
-    }
 }
 
 fn find_ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -917,7 +1031,7 @@ fn find_ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         }
     }
     // Fall back to PATH (ffmpeg is commonly installed on Linux/macOS)
-    if Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
+    if media::ffmpeg_command(Path::new("ffmpeg")).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
         return Ok(PathBuf::from("ffmpeg"));
     }
     Err("FFmpeg not found. Install ffmpeg to your PATH or place it next to the application.".into())
@@ -1013,199 +1127,13 @@ fn verify_update_signature(data: &[u8], sig_b64: &str, pubkey_b64: &str) -> Resu
     key.verify(data, &sig, false).map_err(|_| "Update signature doesn't match — not installing".to_string())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateInfo {
-    available: bool,
-    current_version: String,
-    latest_version: String,
-    download_url: String,
-    release_url: String,
-    release_notes: String,
-}
-
-fn parse_version(v: &str) -> Vec<u32> {
-    v.trim_start_matches('v').trim_start_matches('V')
-        .split('.').filter_map(|s| s.parse().ok()).collect()
-}
-
-fn version_gt(a: &str, b: &str) -> bool {
-    let va = parse_version(a);
-    let vb = parse_version(b);
-    for i in 0..va.len().max(vb.len()) {
-        let x = va.get(i).copied().unwrap_or(0);
-        let y = vb.get(i).copied().unwrap_or(0);
-        if x > y { return true; }
-        if x < y { return false; }
-    }
-    false
-}
-
-#[tauri::command]
-async fn check_for_updates() -> Result<UpdateInfo, String> {
-    let url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
-    let client = reqwest::Client::new();
-    let resp = client.get(&url)
-        .header("User-Agent", format!("CipherLoom/{}", CURRENT_VERSION))
-        .header("Accept", "application/vnd.github.v3+json")
-        .send().await
-        .map_err(|e| format!("Network error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("GitHub API returned {}", resp.status()));
-    }
-
-    let release: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let tag = release["tag_name"].as_str().unwrap_or("");
-    let notes = release["body"].as_str().unwrap_or("").to_string();
-    let release_url = release["html_url"].as_str().unwrap_or("").to_string();
-
-    if tag.is_empty() || !version_gt(tag, CURRENT_VERSION) {
-        return Ok(UpdateInfo {
-            available: false,
-            current_version: CURRENT_VERSION.to_string(),
-            latest_version: tag.to_string(),
-            download_url: String::new(),
-            release_url,
-            release_notes: String::new(),
-        });
-    }
-
-    // In-place install only works for the standalone Windows exe, and only when the
-    // release also carries its .sig; everything else gets an empty download_url and
-    // is sent to the release page.
-    let assets: Vec<&serde_json::Value> = release["assets"].as_array().into_iter().flatten().collect();
-    let dl_url = if cfg!(windows) && !UPDATE_PUBKEY.is_empty() {
-        assets.iter()
-            .filter_map(|a| Some((a["name"].as_str()?, a["browser_download_url"].as_str()?)))
-            .find(|(name, _)| name.to_lowercase().ends_with(".exe")
-                && assets.iter().any(|s| s["name"].as_str() == Some(&format!("{}.sig", name))))
-            .map(|(_, url)| url.to_string())
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-
-    Ok(UpdateInfo {
-        available: true,
-        current_version: CURRENT_VERSION.to_string(),
-        latest_version: tag.to_string(),
-        download_url: dl_url,
-        release_url,
-        release_notes: notes,
-    })
-}
-
-// ── Self-updater (download + replace + restart) ──────────────────
-
-#[tauri::command]
-async fn download_and_install_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
-    if !cfg!(windows) || url.is_empty() || UPDATE_PUBKEY.is_empty() {
-        return Err("Automatic install isn't available here — download it from the release page.".into());
-    }
-
-    // Determine current exe path
-    let current_exe = std::env::current_exe().map_err(|e| format!("Cannot find exe: {}", e))?;
-    let exe_dir = current_exe.parent().ok_or("Cannot find exe directory")?;
-    let download_path = exe_dir.join("latest_update.exe");
-
-    // The signature is a small asset published next to the exe (see check_for_updates)
-    app.emit("update-progress", "Downloading update...").ok();
-    let client = reqwest::Client::new();
-    let sig_resp = client.get(format!("{}.sig", url))
-        .header("User-Agent", format!("CipherLoom/{}", CURRENT_VERSION))
-        .send().await
-        .map_err(|e| format!("Signature download failed: {}", e))?;
-    if !sig_resp.status().is_success() {
-        return Err(format!("Signature download failed: HTTP {}", sig_resp.status()));
-    }
-    let signature = sig_resp.text().await.map_err(|e| format!("Signature download failed: {}", e))?;
-
-    // Download the new exe
-    let resp = client.get(&url)
-        .header("User-Agent", format!("CipherLoom/{}", CURRENT_VERSION))
-        .send().await
-        .map_err(|e| format!("Download failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Download failed: HTTP {}", resp.status()));
-    }
-
-    let total = resp.content_length().unwrap_or(0);
-    let mut file = fs::File::create(&download_path).map_err(|e| format!("Cannot create file: {}", e))?;
-
-    let result: Result<(), String> = async {
-        use std::io::Write;
-        use futures_util::StreamExt;
-        let mut downloaded: u64 = 0;
-        let mut last_pct = u32::MAX;
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| format!("Download error: {}", e))?;
-            file.write_all(&chunk).map_err(|e| format!("Write error: {}", e))?;
-            downloaded += chunk.len() as u64;
-            if total > 0 {
-                let pct = (downloaded as f64 / total as f64 * 100.0) as u32;
-                if pct != last_pct {
-                    last_pct = pct;
-                    app.emit("update-progress", format!("Downloading... {}%", pct)).ok();
-                }
-            }
-        }
-        file.sync_all().map_err(|e| format!("Write error: {}", e))?;
-        if total > 0 && downloaded != total {
-            return Err(format!("Download incomplete ({} of {} bytes)", downloaded, total));
-        }
-        app.emit("update-progress", "Verifying signature...").ok();
-        // Verify the bytes on disk — exactly what the helper script will move into place
-        let data = fs::read(&download_path).map_err(|e| format!("Cannot read download: {}", e))?;
-        verify_update_signature(&data, &signature, UPDATE_PUBKEY)
-    }.await;
-    drop(file);
-    if let Err(e) = result {
-        fs::remove_file(&download_path).ok();
-        return Err(e);
-    }
-
-    app.emit("update-progress", "Restarting to finish the update...").ok();
-
-    // Write a helper script to replace the binary and restart
-    #[cfg(windows)]
-    {
-        let exe_name = current_exe.file_name().ok_or("Cannot get exe name")?.to_string_lossy().to_string();
-        let helper_path = exe_dir.join("update_helper.bat");
-        let script = format!(
-            "@echo off\r\ntimeout /t 2 /nobreak > NUL\r\n\
-            taskkill /IM \"{}\" /F > NUL 2>&1\r\n\
-            set retries=0\r\n:retry\r\n\
-            move /Y \"{}\" \"{}\" > NUL 2>&1\r\n\
-            if %errorlevel% EQU 0 goto success\r\n\
-            set /a retries+=1\r\nif %retries% GEQ 10 goto fail\r\n\
-            timeout /t 1 /nobreak > NUL\r\ngoto retry\r\n\
-            :success\r\ntimeout /t 1 /nobreak > NUL\r\nstart \"\" \"{}\"\r\ngoto cleanup\r\n\
-            :fail\r\ndel \"{}\" > NUL 2>&1\r\n\
-            :cleanup\r\n(goto) 2>nul & del \"%~f0\"\r\n",
-            exe_name, download_path.to_string_lossy(), current_exe.to_string_lossy(),
-            current_exe.to_string_lossy(), download_path.to_string_lossy(),
-        );
-        fs::write(&helper_path, &script).map_err(|e| format!("Cannot write helper: {}", e))?;
-        let flags = 0x08000000 | 0x00000008 | 0x00000200;
-        Command::new("cmd.exe")
-            .args(["/c", &helper_path.to_string_lossy()])
-            .creation_flags(flags)
-            .spawn()
-            .map_err(|e| format!("Cannot launch helper: {}", e))?;
-    }
-
-    app.exit(0);
-    Ok(())
-}
 
 // ── App entry ────────────────────────────────────────────────────
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(updates::DownloadState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -1220,6 +1148,35 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            shortcut::set_shortcut,
+            queue::queue_sources, queue::queue_begin, queue::queue_end,
+            watch::watch_prepare, watch::watch_poll, watch::watch_stop,
+            workflow::workflow_files, workflow::workflow_facts, workflow::workflow_targets, workflow::workflow_step,
+            models::model_status, models::install_model, models::remove_model, jobs::cancel_job,
+            background::preview_cutout, background::segment_image, background::export_cutout,
+            capture::capture_display, capture::sample_pixel,
+            screenshot::copy_png,
+            variants::variant_layout, variants::render_variant,
+            brand::brand_logo, brand::brand_font,
+            watermark::installed_fonts, watermark::watermark_info, watermark::pick_watermark_images,
+            watermark::preview_watermark, watermark::apply_watermark,
+            captions::caption_info, captions::transcribe, captions::preview_captions, captions::write_captions,
+            media::media_info, media::preview_frame, media::save_frame,
+            media::export_gif, media::gif_preview, media::extract_audio,
+            trim::join_ranges,
+            audio_convert::audio_formats, audio_convert::audio_info,
+            audio_convert::pick_audio_files, audio_convert::convert_audio,
+            assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
+            exports::read_json,
+            exports::read_utf8,
+            exports::read_document, exports::publish_document,
+            metadata::inspect_metadata, metadata::clean_photo,
+            assets::encode_raster, assets::decode_raster, assets::save_raster,
+            assets::validate_raster_file, assets::prepare_comparison,
+            library::save_record,
+            library::list_records,
+            library::load_record,
+            library::delete_record,
             pick_file,
             pick_folder,
             save_file_dialog,
@@ -1227,6 +1184,7 @@ pub fn run() {
             save_base64_image,
             write_string_to_file,
             list_files_in_dir,
+            inspect_input,
             convert_images,
             list_source_files,
             preview_rename,
@@ -1236,16 +1194,181 @@ pub fn run() {
             save_pdf_page_image,
             load_settings,
             save_settings,
-            check_for_updates,
-            download_and_install_update,
+            updates::check_for_updates,
+            updates::download_and_install_update,
+            updates::cancel_update_download,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                shortcut::shutdown();
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rename_args(path: &Path, case_mode: &str) -> RenameArgs {
+        RenameArgs {
+            folder_path: String::new(),
+            single_file_path: path.to_str().unwrap().into(),
+            prefix: String::new(),
+            suffix: String::new(),
+            slug: false,
+            case_mode: serde_json::from_value(serde_json::json!(case_mode)).unwrap(),
+        }
+    }
+
+    #[test]
+    fn rename_previews_and_applies_preset_cases_and_aliases() {
+        for (mode, expected) in [
+            ("original", "My PHOTO.JPG"),
+            ("lowercase", "my photo.JPG"), ("lower", "my photo.JPG"),
+            ("UPPERCASE", "MY PHOTO.JPG"), ("upper", "MY PHOTO.JPG"),
+            ("Title Case", "My-Photo.JPG"), ("title", "My-Photo.JPG"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("My PHOTO.JPG");
+            fs::write(&path, b"photo").unwrap();
+            let item = preview_rename(rename_args(&path, mode)).unwrap().remove(0);
+            assert_eq!(item.renamed, expected, "{mode}");
+            let result = execute_rename(rename_args(&path, mode)).unwrap();
+            assert_eq!((result.modified, result.errors), (u32::from(item.changed), 0), "{mode}");
+            let actual = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+            assert_eq!(actual.file_name(), expected, "{mode}");
+            assert_eq!(fs::read(actual.path()).unwrap(), b"photo");
+        }
+    }
+
+    #[test]
+    fn rename_does_not_replace_an_existing_target_in_a_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["Foo Bar.jpg", "Foo-Bar.jpg", "New Photo.jpg"];
+        for name in paths {
+            fs::write(dir.path().join(name), name).unwrap();
+        }
+        let mut args = rename_args(Path::new(""), "title");
+        args.folder_path = dir.path().to_str().unwrap().into();
+        let result = execute_rename(args).unwrap();
+        assert_eq!((result.total, result.modified, result.errors), (3, 1, 1));
+        for name in &paths[..2] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), *name);
+        }
+        assert_eq!(fs::read_to_string(dir.path().join("New-Photo.jpg")).unwrap(), paths[2]);
+    }
+
+    #[test]
+    fn rename_rejects_unsafe_filenames() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("nested");
+        fs::create_dir(&folder).unwrap();
+        let source = folder.join("abc");
+        fs::write(&source, b"input").unwrap();
+        for (prefix, suffix) in [
+            ("../", ""), ("..\\", ""), ("C:", ""), ("CON.", ""), ("", ":stream"),
+            ("", "/out"), ("", "\\"), ("", "."), ("", " "), ("bad\n", ""),
+        ] {
+            let mut args = rename_args(&source, "original");
+            args.prefix = prefix.into();
+            args.suffix = suffix.into();
+            let result = execute_rename(args).unwrap();
+            assert_eq!((result.modified, result.errors), (0, 1), "{prefix:?} {suffix:?}");
+            assert_eq!(fs::read(&source).unwrap(), b"input");
+        }
+        assert!(!dir.path().join("abc").exists());
+    }
+
+    fn test_folder(name: &str) -> PathBuf {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("cipherloom-{name}-{}-{now}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn inspect_input_reports_top_level_images() {
+        let dir = test_folder("inspect");
+        let folder = dir.to_string_lossy().into_owned();
+        fs::create_dir(dir.join("nested.jpg")).unwrap();
+        fs::write(dir.join("nested.jpg/B.png"), b"").unwrap();
+        fs::write(dir.join("notes.txt"), b"").unwrap();
+        assert!(!inspect_input(folder.clone()).unwrap().has_images);
+
+        let file = dir.join("A.PNG");
+        fs::write(&file, b"").unwrap();
+        let info = inspect_input(folder.clone()).unwrap();
+        assert!(info.has_images);
+        assert_eq!(serde_json::to_value(info).unwrap(), serde_json::json!({
+            "path": folder, "kind": "folder", "hasImages": true
+        }));
+        let info = inspect_input(file.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(serde_json::to_value(info).unwrap(), serde_json::json!({
+            "path": file, "kind": "file", "hasImages": false
+        }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspect_input_rejects_missing_path() {
+        let dir = test_folder("missing");
+        let missing = dir.join("missing.png").to_string_lossy().into_owned();
+        let error = inspect_input(missing).err().unwrap();
+        assert!(error.contains("missing.png"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn conversion_returns_written_files_in_progress_order() {
+        let dir = test_folder("convert");
+        let source = dir.join("My Photo.PNG");
+        let other = dir.join("Another Photo.png");
+        noise_image(16, 16).save(&source).unwrap();
+        noise_image(24, 24).save(&other).unwrap();
+        let dest = dir.join("out");
+        let args = ConvertImageArgs {
+            source_path: dir.to_string_lossy().into_owned(),
+            dest_path: dest.to_string_lossy().into_owned(),
+            format: "jpeg".to_string(),
+            quality: 85,
+            convert: true,
+            compress: true,
+            rename: true,
+            resize: false,
+            resize_percent: 100,
+            target_size_bytes: None,
+        };
+        let progress = std::cell::RefCell::new(Vec::new());
+        let result = convert_batch(args, &jobs::Job::test("convert-test"), |current, total, file| {
+            progress.borrow_mut().push((current, total, file.to_owned()));
+        }).unwrap();
+        let progress = progress.into_inner();
+        assert_eq!(progress.len(), 2);
+        assert_ne!(progress[0].2, progress[1].2);
+        let json = serde_json::to_value(result).unwrap();
+        assert_eq!(json["filesProcessed"], 2);
+        assert_eq!(json["totalFiles"], 2);
+        assert_eq!(json["outputPaths"].as_array().unwrap().len(), 2);
+        let mut written = 0;
+        for (index, (current, total, file)) in progress.into_iter().enumerate() {
+            assert_eq!((current, total), (index + 1, 2));
+            let expected = dest.join(match file.as_str() {
+                "My Photo.PNG" => "my-photo.jpg",
+                "Another Photo.png" => "another-photo.jpg",
+                _ => panic!("Unexpected input {file}"),
+            });
+            assert_eq!(json["outputPaths"][index], expected.to_string_lossy().as_ref());
+            assert!(expected.is_file());
+            written += fs::metadata(expected).unwrap().len();
+        }
+        let read = fs::metadata(source).unwrap().len() + fs::metadata(other).unwrap().len();
+        assert_eq!(json["inputSizeBytes"], read);
+        assert_eq!(json["outputSizeBytes"], written);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     /// Deterministic pseudo-noise so lossy encoders can't compress it to nothing.
     fn noise_image(w: u32, h: u32) -> image::DynamicImage {

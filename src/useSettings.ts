@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "./invoke";
+import { getCustomThemes, getStoredTheme, validateThemes, type CustomTheme } from "./themes";
 
 export interface AppSettings {
   theme: string;
+  customThemes: CustomTheme[];
   converter: {
     format: string;
     quality: number;
@@ -43,6 +45,7 @@ export interface AppSettings {
 
 const DEFAULTS: AppSettings = {
   theme: "atelier",
+  customThemes: [],
   converter: {
     format: "WebP", quality: 82, compress: true, rename: false,
     resize: false, resizePercent: 75, lastSource: "", lastDest: "",
@@ -54,16 +57,14 @@ const DEFAULTS: AppSettings = {
   crop: { aspect: "free", format: "png", quality: 90 },
 };
 
-function deepMerge(target: any, source: any): any {
-  const out = { ...target };
-  for (const key of Object.keys(source)) {
-    if (source[key] && typeof source[key] === "object" && !Array.isArray(source[key])) {
-      out[key] = deepMerge(target[key] || {}, source[key]);
-    } else {
-      out[key] = source[key];
-    }
+function deepMerge<T extends object>(target: T, source: object): T {
+  const out = { ...target } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(source)) {
+    const current = out[key];
+    out[key] = value && typeof value === "object" && !Array.isArray(value) && current && typeof current === "object"
+      ? deepMerge(current, value) : value;
   }
-  return out;
+  return out as T;
 }
 
 /** useState backed by localStorage — for per-tool conveniences like last paths and options. */
@@ -85,54 +86,46 @@ export function usePersistentState<T>(key: string, initial: T) {
 }
 
 export function useSettings() {
-  const [settings, setSettingsState] = useState<AppSettings>(DEFAULTS);
+  const [settings, setSettingsState] = useState<AppSettings>(() => {
+    const customThemes = getCustomThemes();
+    return { ...DEFAULTS, customThemes, theme: getStoredTheme(customThemes) };
+  });
   const [loaded, setLoaded] = useState(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pending = useRef<Partial<AppSettings>>({});
+  const saves = useRef(Promise.resolve());
 
-  // Load on mount
   useEffect(() => {
-    (async () => {
-      try {
-        const stored = await invoke<Record<string, unknown>>("load_settings");
-        if (stored && typeof stored === "object") {
-          setSettingsState(deepMerge(DEFAULTS, stored));
-        }
-      } catch {
-        // Use defaults
-      }
-      setLoaded(true);
-    })();
+    let active = true;
+    void Promise.resolve(invoke<Partial<AppSettings>>("load_settings")).then(stored => {
+      if (!active || !stored || typeof stored !== "object") return;
+      const customThemes = validateThemes(stored.customThemes);
+      const native = deepMerge(DEFAULTS, { ...stored, customThemes });
+      // Keep edits made while the native settings were still loading.
+      setSettingsState(deepMerge(native, pending.current));
+    }).catch(() => { /* Keep cached settings. */ }).finally(() => {
+      if (active) setLoaded(true);
+    });
+    return () => { active = false; };
   }, []);
 
-  // Debounced save
-  const persist = useCallback((next: AppSettings) => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      invoke("save_settings", { settings: next }).catch(() => {});
-    }, 500);
-  }, []);
+  // A saved palette can be followed immediately by a restart. Write without
+  // debouncing, and keep rapid changes in order.
+  useEffect(() => {
+    if (!loaded || !Object.keys(pending.current).length) return;
+    pending.current = {};
+    saves.current = saves.current.then(() => invoke("save_settings", { settings }))
+      .catch(error => console.error("Could not save settings", error));
+  }, [loaded, settings]);
 
   const updateSettings = useCallback((partial: Partial<AppSettings>) => {
-    setSettingsState((prev) => {
-      const next = deepMerge(prev, partial);
-      persist(next);
-      return next;
-    });
-  }, [persist]);
+    pending.current = deepMerge(pending.current, partial);
+    setSettingsState(prev => deepMerge(prev, partial));
+  }, []);
 
   const updateSection = useCallback(<K extends keyof AppSettings>(
     section: K,
     partial: Partial<AppSettings[K]>,
-  ) => {
-    setSettingsState((prev) => {
-      const next = {
-        ...prev,
-        [section]: { ...(prev[section] as any), ...partial },
-      };
-      persist(next);
-      return next;
-    });
-  }, [persist]);
+  ) => updateSettings({ [section]: partial }), [updateSettings]);
 
   return { settings, loaded, updateSettings, updateSection };
 }

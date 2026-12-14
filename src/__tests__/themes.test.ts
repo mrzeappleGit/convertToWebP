@@ -7,8 +7,25 @@ describe("Themes", () => {
     document.documentElement.removeAttribute("data-theme");
   });
 
-  it("has 10 theme definitions", () => {
-    expect(THEMES).toHaveLength(10);
+  it("offers twelve dark and eight light themes", () => {
+    expect(THEMES.filter(theme => theme.mode === "dark")).toHaveLength(12);
+    expect(THEMES.filter(theme => theme.mode === "light")).toHaveLength(8);
+  });
+
+  it("restores every theme and resets light-only styles when switching back", () => {
+    for (const theme of [...THEMES, THEMES[0]]) {
+      applyTheme(theme.id);
+      expect(getStoredTheme()).toBe(theme.id);
+      expect(document.documentElement.classList.contains("wwk-light")).toBe(theme.mode === "light");
+    }
+  });
+
+  it("falls back to Synthetic Atelier for unknown settings", () => {
+    applyTheme("blossom");
+    applyTheme("unknown");
+    expect(document.documentElement).not.toHaveClass("wwk-light");
+    expect(document.documentElement).not.toHaveAttribute("data-theme");
+    expect(localStorage.getItem("wwk-theme")).toBe("atelier");
   });
 
   it("each theme has id, name, and 3-color swatch", () => {
@@ -22,7 +39,7 @@ describe("Themes", () => {
     }
   });
 
-  it("default theme has unique ids", () => {
+  it("has unique theme ids", () => {
     const ids = THEMES.map(t => t.id);
     expect(new Set(ids).size).toBe(ids.length);
   });

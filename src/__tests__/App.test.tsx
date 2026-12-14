@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import App from "../App";
 
 describe("App shell", () => {
@@ -8,33 +8,53 @@ describe("App shell", () => {
     expect(screen.getByText("CipherLoom")).toBeInTheDocument();
   });
 
-  it("renders all 8 tab buttons", () => {
+  it("starts on Home with no tool tabs", () => {
     render(<App />);
-    expect(screen.getByText("Converter")).toBeInTheDocument();
-    expect(screen.getByText("File Renamer")).toBeInTheDocument();
-    expect(screen.getByText("PDF to Image")).toBeInTheDocument();
-    expect(screen.getByText("Video Converter")).toBeInTheDocument();
-    expect(screen.getByText("Video Compressor")).toBeInTheDocument();
-    expect(screen.getByText("Text Formatter")).toBeInTheDocument();
-    expect(screen.getByText("Image Crop")).toBeInTheDocument();
-    expect(screen.getByText("Image Mapping")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Home" })).toBeVisible();
+    expect(screen.getByText("· Home")).toBeVisible();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Minimize" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Maximize" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
   });
 
-  it("switches to the Video Compressor tab", () => {
+  it("shows the active page or tool in the title bar", async () => {
     render(<App />);
-    fireEvent.click(screen.getByText("Video Compressor"));
-    expect(screen.getByText("· Video Compressor")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    expect(screen.getByText("· Text")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Text Formatter" }));
+    expect(screen.getByText("· Text Formatter")).toBeVisible();
+    await screen.findByPlaceholderText("Type or paste text here…");
   });
 
-  it("shows active tab name in titlebar", () => {
+  it("switches the dashboard theme from the menu", () => {
     render(<App />);
-    expect(screen.getByText("· Converter")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("☰"));
+    fireEvent.click(screen.getByText(/Theme/));
+    fireEvent.click(screen.getByText("Bone"));
+    expect(document.documentElement).toHaveAttribute("data-theme", "bone");
+    expect(localStorage.getItem("wwk-theme")).toBe("bone");
   });
-
-  it("switches tabs when clicked", () => {
+  it("shows the current palette in the picker and keeps it on Escape", () => {
     render(<App />);
-    fireEvent.click(screen.getByText("Text Formatter"));
-    expect(screen.getByText("· Text Formatter")).toBeInTheDocument();
+    const menu = screen.getByRole("button", { name: "Menu" });
+    const openPicker = () => {
+      fireEvent.click(menu);
+      fireEvent.click(screen.getByText(/Theme/));
+      return screen.getByRole("dialog", { name: "Choose a theme" });
+    };
+    const picker = within(openPicker());
+    expect(within(picker.getByRole("region", { name: "Dark" })).getAllByRole("button")).toHaveLength(12);
+    expect(within(picker.getByRole("region", { name: "Light" })).getAllByRole("button")).toHaveLength(8);
+    fireEvent.click(picker.getByRole("button", { name: "Spearmint" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "spearmint");
+    expect(menu).toHaveFocus();
+    const reopened = openPicker();
+    expect(within(reopened).getByRole("button", { pressed: true })).toHaveAccessibleName("Spearmint");
+    fireEvent.keyDown(reopened, { key: "Escape" });
+    expect(reopened).not.toBeInTheDocument();
+    expect(localStorage.getItem("wwk-theme")).toBe("spearmint");
+    expect(menu).toHaveFocus();
   });
 
   it("opens the hamburger menu when clicked", () => {

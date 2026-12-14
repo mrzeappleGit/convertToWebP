@@ -1,14 +1,18 @@
+import { Presets } from "../automation/Presets";
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { decodeImage, useInputLoader } from "../workspace/inputs";
+import { usePending, useTool, useToolStatus } from "../workspace/session";
 
 type Point = { x: number; y: number };
 
 const SHAPE_OPTIONS = ["Circle", "Polygon", "Rectangle"];
 
 export function SvgGenerator() {
+  const active = useTool()?.active ?? true;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -32,6 +36,10 @@ export function SvgGenerator() {
   const [polyClosed, setPolyClosed] = useState(false);
   const [rectOrigA, setRectOrigA] = useState<Point | null>(null);
   const [rectOrigB, setRectOrigB] = useState<Point | null>(null);
+  const [exportedCount, setExportedCount] = useState(0);
+  const [pending, track] = usePending();
+  const draft = (polyOrig.length > 0 && !polyClosed) || (!!rectOrigA && !rectOrigB);
+  useToolStatus(pending, draft || allElements.length !== exportedCount);
 
   // ── Coordinate mapping ──────────────────────────────────────
   const getDisplayMetrics = useCallback(() => {
@@ -66,6 +74,7 @@ export function SvgGenerator() {
 
   // ── Canvas resize ──────────────────────────────────────────
   useLayoutEffect(() => {
+    if (!active) return;
     const wrap = wrapRef.current;
     if (!wrap) return;
     const update = () => {
@@ -78,7 +87,7 @@ export function SvgGenerator() {
     const obs = new ResizeObserver(update);
     obs.observe(wrap);
     return () => obs.disconnect();
-  }, []);
+  }, [active]);
 
   // ── Wheel zoom (anchored at cursor) ────────────────────────
   const handleWheel = (e: WheelEvent) => {
@@ -201,35 +210,35 @@ export function SvgGenerator() {
         }
       }
     }
-  }, [canvasSize, imageLoaded, mode, circleOrig, polyOrig, polyClosed, rectOrigA, rectOrigB, radius, strokeWidth, color, zoom, getDisplayMetrics, origToCanvas]);
+  }, [canvasSize, imageLoaded, imageSize, mode, circleOrig, polyOrig, polyClosed, rectOrigA, rectOrigB, radius, strokeWidth, color, zoom, getDisplayMetrics, origToCanvas]);
+
+  const clearShape = () => {
+    setCircleOrig(null);
+    setPolyOrig([]);
+    setPolyClosed(false);
+    setRectOrigA(null);
+    setRectOrigB(null);
+    setSvgOutput("");
+  };
 
   // ── Load image ───────────────────────────────────────────────
-  const handleLoadImage = async () => {
-    const path = await invoke<string | null>("pick_file", {
-      title: "Select an Image",
-      filters: [{ name: "Image Files", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
-    });
-    if (!path) return;
-    try {
-      const b64 = await invoke<string>("read_file_base64", { path });
-      const ext = path.split(".").pop()?.toLowerCase() ?? "png";
-      const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png"
-        : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "image/png";
-      const src = `data:${mime};base64,${b64}`;
-      const img = new Image();
-      img.onload = () => {
-        imageRef.current = img;
-        setImageSize({ w: img.width, h: img.height });
-        setImageLoaded(true);
-        setZoom(1);
-        setPan({ x: 0, y: 0 });
-        clearShape();
-      };
-      img.src = src;
-    } catch (e) {
-      console.error("Failed to load image:", e);
-    }
-  };
+  const select = useInputLoader(async ({ path }) => {
+    const img = await decodeImage(path);
+    imageRef.current = img;
+    setImageSize({ w: img.width, h: img.height });
+    setImageLoaded(true);
+    dragRef.current = null;
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    clearShape();
+    setAllElements([]);
+    setExportedCount(0);
+  });
+
+  const handleLoadImage = () => select(() => invoke<string | null>("pick_file", {
+    title: "Select an Image",
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
+  }));
 
   // ── Click handling ───────────────────────────────────────────
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -284,15 +293,6 @@ export function SvgGenerator() {
     }
   };
 
-  const clearShape = () => {
-    setCircleOrig(null);
-    setPolyOrig([]);
-    setPolyClosed(false);
-    setRectOrigA(null);
-    setRectOrigB(null);
-    setSvgOutput("");
-  };
-
   const handleExportSvg = async () => {
     if (!allElements.length) return;
     const { w, h } = imageSize.w > 0 ? imageSize : { w: 800, h: 600 };
@@ -305,6 +305,7 @@ export function SvgGenerator() {
     });
     if (path) {
       await invoke("write_string_to_file", { content, path });
+      setExportedCount(allElements.length);
     }
   };
 
@@ -327,7 +328,7 @@ export function SvgGenerator() {
       {/* Canvas */}
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0, borderRight: "1px solid var(--border)", position: "relative" }}>
         <div className="row between center" style={{ padding: "10px 16px", flexShrink: 0 }}>
-          <button className="wwk-btn" onClick={handleLoadImage}>📁 Load Image</button>
+          <button className="wwk-btn" disabled={pending} onClick={handleLoadImage}>📁 Load Image</button>
           <div className="row gap-1 center" style={{
             background: "linear-gradient(180deg, var(--surface-2), var(--surface-1))",
             border: "1px solid var(--border)", borderRadius: 8, padding: 4,
@@ -357,6 +358,14 @@ export function SvgGenerator() {
       {/* Controls */}
       <div className="wwk-panel">
         <div className="wwk-panel-scroll" style={{ gap: 16, display: "flex", flexDirection: "column" }}>
+          <Presets tool="svg" disabled={pending} draft={{ mode, radius, strokeWidth, color }}
+            apply={o => {
+              if (o.mode !== mode) clearShape();
+              setMode(o.mode);
+              setRadius(o.radius);
+              setStrokeWidth(o.strokeWidth);
+              setColor(o.color);
+            }} />
           <Section title="Shape">
             <PillSelector options={SHAPE_OPTIONS} value={mode} onChange={m => { setMode(m); clearShape(); }} />
           </Section>
@@ -403,8 +412,8 @@ export function SvgGenerator() {
         <div className="wwk-panel-pinned">
           <div className="row gap-2">
             <button className="wwk-btn" onClick={clearShape}>Clear</button>
-            <button className="wwk-btn" onClick={() => navigator.clipboard.writeText(svgOutput)}>📋 Copy</button>
-            <button className="wwk-btn primary" onClick={handleExportSvg} style={{ marginLeft: "auto" }}>Export SVG</button>
+            <button className="wwk-btn" disabled={pending} onClick={() => track(navigator.clipboard.writeText(svgOutput)).catch(console.error)}>📋 Copy</button>
+            <button className="wwk-btn primary" disabled={pending} onClick={() => track(handleExportSvg()).catch(console.error)} style={{ marginLeft: "auto" }}>Export SVG</button>
           </div>
         </div>
       </div>
