@@ -57,7 +57,7 @@ mod windows {
     };
 
     const ID: i32 = 1;
-    const INVALID: &str = "Use Ctrl+Alt or Ctrl+Shift with a letter A to Z.";
+    const INVALID: &str = "Use Ctrl+Alt or Ctrl+Shift with a letter A to X.";
     pub fn parse(binding: &str) -> Result<(u32, u32), String> {
         let (prefix, key) = binding.rsplit_once('+').ok_or(INVALID)?;
         let extra = match prefix {
@@ -66,7 +66,9 @@ mod windows {
             _ => return Err(INVALID.into()),
         };
         match key.as_bytes() {
-            [ch @ b'A'..=b'Z'] => Ok((MOD_CONTROL | extra, u32::from(*ch))),
+            // Screenshot Editor handles Ctrl+Y/Z with either extra modifier.
+            [b'Y' | b'Z'] => Err("Y and Z are reserved for undo and redo.".into()),
+            [ch @ b'A'..=b'X'] => Ok((MOD_CONTROL | extra, u32::from(*ch))),
             _ => Err(INVALID.into()),
         }
     }
@@ -171,7 +173,10 @@ mod tests {
             assert!(parse(invalid).is_err(), "{invalid}");
         }
         assert_eq!(parse("Ctrl+Alt+K").unwrap(), (3, 75));
-        assert_eq!(parse("Ctrl+Shift+Z").unwrap(), (6, 90));
+        assert_eq!(parse("Ctrl+Shift+X").unwrap(), (6, 88));
+        for key in ["Ctrl+Shift+Z", "Ctrl+Alt+Z", "Ctrl+Shift+Y", "Ctrl+Alt+Y"] {
+            assert!(parse(key).unwrap_err().contains("undo and redo"));
+        }
     }
 
     #[test]
@@ -179,7 +184,7 @@ mod tests {
         let mut current = Shortcut::default();
         let mut other = Shortcut::default();
         let (send, receive) = mpsc::channel();
-        let mut candidates = ('A'..='Z').rev().map(|key| format!("Ctrl+Alt+{key}"));
+        let mut candidates = ('A'..='X').rev().map(|key| format!("Ctrl+Alt+{key}"));
         let old = candidates
             .find(|s| {
                 let send = send.clone();
@@ -193,6 +198,9 @@ mod tests {
         let new = candidates
             .find(|s| other.set(Some(s), || {}).is_ok())
             .unwrap();
+        let owner = current.thread_id();
+        assert!(current.set(Some("Ctrl+Shift+Z"), || {}).is_err());
+        assert_eq!(current.thread_id(), owner);
         assert!(current.set(Some(&new), || {}).is_err());
         assert!(other.set(Some(&old), || {}).is_err());
         current.set(Some(&old), || {}).unwrap();

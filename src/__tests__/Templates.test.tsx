@@ -186,6 +186,20 @@ describe("Templates · Six editable templates", () => {
     expect(steps()).toMatchObject([{ kind: "condition" }, { kind: "metadata" }]);
   });
 
+  it("explains mixed-folder routing before input selection and preview", async () => {
+    render(<SessionProvider><WorkflowBuilder /></SessionProvider>);
+    expect(screen.queryByText(/all top-level files/i)).toBeNull();
+    await chooseTemplate("Privacy and Metadata Cleanup");
+    const warning = await screen.findByText(/all top-level files/i);
+    expect(warning).toHaveTextContent(/unsupported file types to Skip.*block preview/i);
+    expect(button("Choose folder").closest("section")).toContainElement(warning);
+    expect(button("Preview run")).toBeDisabled();
+    calls.mockResolvedValueOnce("C:\\In");
+    click("Choose folder");
+    await screen.findByText(video);
+    expect(calls).toHaveBeenCalledWith("workflow_files", { folder: "C:\\In", includeUnsupported: true });
+  });
+
   it("guards replacement, prompts for each branch, and invalidates preview on edits", async () => {
     render(<SessionProvider><WorkflowBuilder /></SessionProvider>);
     await waitFor(() => expect(button("Save")).toBeDisabled());

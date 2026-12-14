@@ -5,7 +5,9 @@ import { Gradient } from "../components/Gradient";
 import { ratio } from "../components/colors";
 import { useToolStatus } from "../workspace/session";
 
-vi.mock("../workspace/session", () => ({ useToolStatus: vi.fn() }));
+vi.mock("../workspace/session", async importOriginal => ({
+  ...await importOriginal<typeof import("../workspace/session")>(), useToolStatus: vi.fn(),
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();

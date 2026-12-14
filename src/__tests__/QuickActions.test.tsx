@@ -116,6 +116,7 @@ describe("Quick Actions", () => {
     expect(bindings()).toEqual([]);
     click("Find a tool");
     click("Global shortcut");
+    expect(screen.getByText(/Y and Z are reserved for undo and redo/)).toBeVisible();
     click("Enable");
     await screen.findByText("Disable");
     expect(localStorage.getItem(storage)).toBe("Ctrl+Alt+K");

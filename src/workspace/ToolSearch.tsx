@@ -13,7 +13,7 @@ function ShortcutDialog({ close }: { close(): void }) {
     <div className="wwk-dialog-body" style={{ display: "grid", gap: 10 }}>
       {supported ? <>
         <span>Open Quick Actions from another app while CipherLoom is running.</span>
-        <span>Use Ctrl+Alt or Ctrl+Shift with a letter A to Z.</span>
+        <span>Use Ctrl+Alt or Ctrl+Shift with a letter A to X. Y and Z are reserved for undo and redo.</span>
         <input aria-label="Shortcut binding" className="wwk-input" disabled={pending} value={value}
           onChange={e => setValue(e.target.value)} spellCheck={false} />
         <span role="status">{pending ? "Updating…" : binding ? "Active · " + binding : "Off"}</span>

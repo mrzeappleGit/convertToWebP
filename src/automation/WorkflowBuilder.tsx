@@ -100,6 +100,8 @@ function WorkflowEditor({ initial }: { initial?: Workflow }) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
   const issues = validate(graph);
   const linear = isLinear(graph);
+  const includeUnsupported = graph.nodes.some(n => n.kind === "condition" && n.settings.fact === "type")
+    && graph.nodes.some(n => n.kind === "skip");
   const selected = saved.find(item => item.graph.id === graph.id);
   useWorkStatus("Workflow Builder", busy, dirty);
 
@@ -198,8 +200,6 @@ function WorkflowEditor({ initial }: { initial?: Workflow }) {
   async function choose(folder: boolean) {
     const dir = folder ? await pickFolder("Choose top-level inputs") : null;
     if (folder && !dir) return;
-    const includeUnsupported = graph.nodes.some(n => n.kind === "condition" && n.settings.fact === "type")
-      && graph.nodes.some(n => n.kind === "skip");
     const files = await invoke<string[]>("workflow_files", { folder: dir, includeUnsupported });
     if (files?.length) {
       clear();
@@ -259,6 +259,8 @@ function WorkflowEditor({ initial }: { initial?: Workflow }) {
           <button className="wwk-btn" onClick={() => task(() => choose(true))}>Choose folder</button>
           {!!paths.length && <button className="wwk-btn sm" onClick={() => { clear(); setPaths([]); }}>Clear</button>}
         </div>
+        {includeUnsupported && <p className="tool-note">Choosing a folder includes all top-level files.
+          Route unsupported file types to Skip or they can block preview.</p>}
         {!paths.length ? <p className="tool-note">Select one or more files, or the top level of a folder.</p> :
           <details open={paths.length <= 3}>
             <summary>{paths.length} selected</summary>
