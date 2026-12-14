@@ -102,6 +102,49 @@ describe("SocialResize · Social Media Resizer", () => {
     expect(screen.queryByText("Send to")).toBeNull();
   });
 
+  it("protects an unchecked custom crop after exporting presets until its own export", async () => {
+    await open();
+    click("Add custom size");
+    change("Custom 1 width", "750");
+    change("Custom 1 horizontal focus", "85");
+    fireEvent.click(screen.getByLabelText("Custom 1"));
+    click("Export PNGs");
+    await screen.findByText("Send to");
+    expect(renderOne).toHaveBeenCalledTimes(3);
+    path = "replacement.png";
+    click("Open photo");
+    await screen.findByRole("alertdialog");
+    click("Keep editing");
+    fireEvent.click(screen.getByLabelText("Custom 1"));
+    expect(screen.getByLabelText("Custom 1 width")).toHaveValue(750);
+    expect(screen.getByLabelText("Custom 1 horizontal focus")).toHaveValue("85");
+    click("Export PNGs");
+    await screen.findByText("Send to");
+    expect(renderOne.mock.calls.at(-1)![0]).toMatchObject({ width: 750, focus: [0.85, 0.5] });
+    click("Open photo");
+    expect(await screen.findByText("replacement.png")).toBeVisible();
+  });
+
+  it("clears only successfully exported edits and lets Remove discard a failed custom crop", async () => {
+    await open();
+    change("Square width", "420");
+    click("Add custom size");
+    change("Custom 1 width", "360");
+    renderOne.mockImplementation(async ({ target }) => {
+      if (target.includes("Custom 1")) throw Error("No space");
+      return target;
+    });
+    click("Export PNGs");
+    await screen.findByText("Send to");
+    path = "replacement.png";
+    click("Open photo");
+    await screen.findByRole("alertdialog");
+    click("Keep editing");
+    click("Remove");
+    click("Open photo");
+    expect(await screen.findByText("replacement.png")).toBeVisible();
+  });
+
   it("ignores late preview responses and excludes unchecked sizes", async () => {
     await open();
     let finish!: () => void;

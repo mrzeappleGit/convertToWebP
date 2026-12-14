@@ -13,13 +13,13 @@ type Photo = { path: string; canvas: HTMLCanvasElement; hash: string };
 type Layout = { crop: [number, number, number, number]; dest: [number, number, number, number] };
 type Variant = {
   name: string; label: string; selected: boolean; width: string; height: string;
-  focus: [number, number]; fit: boolean; color: string;
+  focus: [number, number]; fit: boolean; color: string; dirty: boolean;
 };
 type Result = { label: string; path?: string; error?: string };
 
 function size(name: string, width: number, height: number, selected = true): Variant {
   return { name, label: name, selected, width: String(width), height: String(height),
-    focus: [0.5, 0.5], fit: false, color: "#ffffff" };
+    focus: [0.5, 0.5], fit: false, color: "#ffffff", dirty: false };
 }
 const presets = [
   size("Square", 1080, 1080), size("Portrait", 1080, 1350), size("Story", 1080, 1920),
@@ -94,7 +94,6 @@ function Preview({ photo, variant }: { photo: Photo; variant: Variant }) {
 export function SocialResize() {
   const [photo, setPhoto] = useState<Photo>();
   const [variants, setVariants] = useState(presets);
-  const [dirty, setDirty] = useState(false);
   const [busy, track] = usePending();
   const [error, setError] = useState("");
   const [results, setResults] = useState<Result[]>([]);
@@ -102,7 +101,7 @@ export function SocialResize() {
   const version = useRef(0);
   const job = useRef<AbortController | null>(null);
   const custom = useRef(0);
-  useToolStatus(busy, dirty);
+  useToolStatus(busy, variants.some(v => v.dirty));
   useEffect(() => () => { version.current++; job.current?.abort(); }, []);
   const selected = variants.filter(v => v.selected);
   const invalid = validationError(selected);
@@ -121,17 +120,17 @@ export function SocialResize() {
     setPhoto(next);
     setVariants(presets);
     custom.current = 0;
-    setDirty(false);
   });
 
   function edit(next: Variant[]) {
     clearOutput();
-    setDirty(true);
     setVariants(next);
   }
 
   function update(v: Variant, patch: Partial<Variant>) {
-    edit(variants.map(item => item === v ? { ...v, ...patch } : item));
+    // Selecting a size for this batch leaves its saved or unsaved crop intact.
+    const dirty = v.dirty || patch.selected === undefined;
+    edit(variants.map(item => item === v ? { ...v, ...patch, dirty } : item));
   }
 
   async function exportAll() {
@@ -156,14 +155,18 @@ export function SocialResize() {
             padding: [...channels(variant.color), 255], target: prefix + label + ".png",
           }, controller.signal, value => setProgress((index + value) / selected.length));
           outcomes.push({ label, path });
+          if (id === version.current && variant.dirty) {
+            setVariants(current => current.map(v => v === variant ? { ...v, dirty: false } : v));
+          }
         } catch (e) {
           outcomes.push({ label, error: String(e) });
         }
         if (id === version.current) setResults([...outcomes]);
       }
       if (id !== version.current) return;
-      if (outcomes.length === selected.length && outcomes.every(r => r.path)) setDirty(false);
-      else if (controller.signal.aborted) setError("Export canceled. Completed files are kept.");
+      if (controller.signal.aborted && (outcomes.length < selected.length || outcomes.some(r => !r.path))) {
+        setError("Export canceled. Completed files are kept.");
+      }
     } catch (e) {
       if (id === version.current) { setResults([]); setError(String(e)); }
     } finally {
@@ -182,7 +185,7 @@ export function SocialResize() {
           <strong title={photo.path}>{photo.path.split(/[\\/]/).pop()}</strong>
           <span className="tool-note">{photo.canvas.width} × {photo.canvas.height}</span>
           <button className="wwk-btn" disabled={busy}
-            onClick={() => edit([...variants, size("Custom " + ++custom.current, 1080, 1080)])}>Add custom size</button>
+            onClick={() => edit([...variants, { ...size("Custom " + ++custom.current, 1080, 1080), dirty: true }])}>Add custom size</button>
         </>}
         <button className="wwk-btn primary" disabled={!photo || busy || !!invalid || !selected.length}
           onClick={() => void track(exportAll())}>Export PNGs</button>
