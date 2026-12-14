@@ -4,6 +4,7 @@ import qrLicense from "./assets/QR-MIT.txt?raw";
 import codeLicenses from "./assets/CodeFormatter-licenses.txt?raw";
 import svgLicenses from "./assets/SvgOptimizer-licenses.txt?raw";
 import metadataLicenses from "./assets/Metadata-licenses.txt?raw";
+import pdfLicenses from "./assets/PdfToolkit-licenses.txt?raw";
 import windowsLicense from "./assets/windows-sys-MIT.txt?raw";
 import "./styles/theme.css";
 import "./styles/layout.css";
@@ -45,6 +46,7 @@ const LICENSES = [
   { name: "Code Formatter", text: codeLicenses },
   { name: "SVG Optimizer", text: svgLicenses },
   { name: "Metadata Inspector", text: metadataLicenses },
+  { name: "PDF Toolkit", text: pdfLicenses },
   { name: "windows-sys", text: windowsLicense },
   { name: "FFmpeg", text: "This software uses libraries from the FFmpeg project under the LGPLv2.1.", url: "http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html" },
   { name: "JPEG XL", text: 'This software includes the JPEG XL codec (libjxl) under the BSD 3-Clause License.\n\nCopyright (c) the JPEG XL Project Authors. All rights reserved.\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\n1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n\n2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n\n3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.' },

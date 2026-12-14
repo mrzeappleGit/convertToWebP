@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { degrees, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
+import App from "../App";
+import { invoke } from "../invoke";
+import { processPdf, writePdf } from "../components/pdfEdit.worker";
+
+vi.mock("../invoke", () => ({ invoke: vi.fn() }));
+vi.mock("pdfjs-dist", () => ({
+  GlobalWorkerOptions: {},
+  getDocument: () => ({
+    promise: Promise.resolve({
+      getPage: async () => ({
+        rotate: 0, getViewport: () => ({ width: 200, height: 200 }),
+        render: () => ({ promise: Promise.resolve() }),
+      }),
+    }),
+    destroy: async () => {},
+  }),
+}));
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const first = { source: 0, page: 0, turns: 0 };
+
+async function fixture(labels: string) {
+  const pdf = await PDFDocument.create();
+  for (const label of labels) {
+    const page = pdf.addPage();
+    page.drawText(label);
+    page.drawRectangle({ x: 20, y: 20, width: 50, height: 50 });
+    if (label === "B") page.setRotation(degrees(90));
+  }
+  return pdf;
+}
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("PdfToolkit · PDF Toolkit", () => {
+  it("merges and splits with independent repeated-page rotations, text and vector paths", async () => {
+    const a = await (await fixture("A")).save();
+    const b = await (await fixture("B")).save();
+    const second = { ...first, source: 1 };
+    const [merged, split] = await writePdf([a, b], [[second, first, { ...second, turns: 1 }], [first]], false);
+    expect((await PDFDocument.load(split)).getPageCount()).toBe(1);
+    const pdfjs = await vi.importActual<typeof import("pdfjs-dist")>("pdfjs-dist");
+    const task = pdfjs.getDocument({ data: merged, isEvalSupported: false, verbosity: 0 });
+    const result = await task.promise;
+    try {
+      expect(result.numPages).toBe(3);
+      const extractedText = [], rotations = [];
+      for (let i = 1; i <= result.numPages; i++) {
+        const page = await result.getPage(i);
+        const text = await page.getTextContent();
+        extractedText.push(text.items.map(item => "str" in item ? item.str : "").join(""));
+        rotations.push(page.rotate);
+        expect((await page.getOperatorList()).fnArray).toContain(pdfjs.OPS.constructPath);
+      }
+      expect(extractedText).toEqual(["B", "A", "B"]);
+      expect(rotations).toEqual([90, 0, 180]);
+    } finally { await task.destroy(); }
+  });
+
+  it("only reduces the embedded RGB image with explicit consent", async () => {
+    const pdf = await fixture("A");
+    const data = Uint8Array.from({ length: 1024 * 512 * 3 }, (_, i) => (i * i >> 7) % 251);
+    const image = pdf.context.flateStream(data, {
+      Type: "XObject", Subtype: "Image", ColorSpace: "DeviceRGB", BitsPerComponent: 8, Width: 1024, Height: 512,
+    });
+    pdf.getPage(0).node.setXObject(PDFName.of("Photo"), pdf.context.register(image));
+    const bytes = await pdf.save();
+    for (const reduce of [false, true]) {
+      const [copy] = await writePdf([bytes], [[first]], reduce);
+      const output = await PDFDocument.load(copy);
+      const stream = output.context.enumerateIndirectObjects().map(([, value]) => value)
+        .find((value): value is PDFRawStream => value instanceof PDFRawStream && value.dict.has(PDFName.of("Width")))!;
+      expect(String(stream.dict.get(PDFName.of("Width")))).toBe(reduce ? "512" : "1024");
+      if (reduce) expect(copy.length).toBeLessThan(bytes.length);
+      else expect(stream.contents.length === image.contents.length &&
+        stream.contents.every((value, index) => value === image.contents[index])).toBe(true);
+    }
+  });
+
+  it("blocks protected and signed inputs before inspection or export", async () => {
+    const signed = await fixture("A");
+    signed.catalog.set(PDFName.of("AcroForm"), signed.context.obj({ Fields: [{ FT: "Sig" }] }));
+    const encrypted = await fixture("B");
+    encrypted.context.trailerInfo.Encrypt = encrypted.context.register(encrypted.context.obj({ Filter: "Standard" }));
+    for (const [pdf, warning] of [[signed, /signed/i], [encrypted, /protected/i]] as const) {
+      const inputs = [await pdf.save()];
+      await expect(processPdf({ inputs })).rejects.toThrow(warning);
+      await expect(writePdf(inputs, [[first]], false)).rejects.toThrow(warning);
+    }
+  });
+
+  async function open() {
+    vi.clearAllMocks();
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AA==");
+    vi.stubGlobal("Worker", class {
+      onmessage!: (event: unknown) => void;
+      async postMessage(request: Parameters<typeof processPdf>[0]) {
+        try { this.onmessage({ data: await processPdf(request) }); }
+        catch (error) { this.onmessage({ data: { error: String(error) } }); }
+      }
+      terminate() {}
+    });
+    const bytes = await (await fixture("AB")).save();
+    function mock(path: string | null, target: string | null = "out.pdf", fail = "") {
+      vi.mocked(invoke).mockImplementation(async command => {
+        if (command === fail) throw Error("Read failed");
+        return ({
+          pick_file: path, inspect_input: { path, kind: "file", hasImages: false },
+          read_document: bytes, save_file_dialog: target, publish_document: "out (2).pdf",
+        })[command];
+      });
+    }
+    mock("source.pdf");
+    render(<App />);
+    click("Files & PDFs");
+    click("PDF Toolkit");
+    await screen.findByRole("heading", { name: "PDF Toolkit" });
+    click("Open PDF");
+    await screen.findByLabelText("Include page 1");
+    return mock;
+  }
+
+  it.each(["inspect_input", "read_document"])("keeps edits on cancel, clears stale actions on %s failure", async failure => {
+    const mock = await open();
+    expect(screen.getByLabelText(/Downsample/)).not.toBeChecked();
+    mock("source.pdf", null);
+    await act(async () => click("Export PDF"));
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "publish_document")).toBe(false);
+    mock("source.pdf");
+    click("Export PDF");
+    await screen.findByText("Saved: out (2).pdf");
+    mock(null);
+    await act(async () => click("Open PDF"));
+    expect(screen.getByRole("button", { name: "Send to" })).toBeVisible();
+    mock("other.pdf", null, failure);
+    click("Open PDF");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Read failed");
+    expect(screen.getByLabelText("Include page 2")).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Send to" })).toBeNull();
+  });
+
+  it("updates the quality preview after a selection change and guards unsaved work", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Include page 1"));
+    fireEvent.click(screen.getByLabelText(/Downsample/));
+    expect(await screen.findByText(/Page 2 · Compressed/)).toBeVisible();
+    click("Open PDF");
+    await screen.findByRole("alertdialog");
+    click("Keep editing");
+    expect(screen.getByLabelText("Include page 1")).not.toBeChecked();
+    expect(screen.getByLabelText(/Downsample/)).toBeChecked();
+  });
+
+  it("uses the edited selection for split ranges and publishes each part", async () => {
+    const mock = await open();
+    mock("more.pdf");
+    click("Add PDF");
+    await screen.findByLabelText("Include page 4");
+    click("Move file 2 up");
+    click("Move page 2 up");
+    await act(async () => click("Rotate page 1"));
+    fireEvent.click(screen.getByLabelText("Include page 3"));
+    const ranges = screen.getByLabelText("Split ranges");
+    fireEvent.change(ranges, { target: { value: "1-4" } });
+    expect(screen.getByRole("button", { name: "Export PDF" })).toBeDisabled();
+    fireEvent.change(ranges, { target: { value: "1-2, 3" } });
+    click("Export PDF");
+    await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "publish_document")).toHaveLength(2));
+    const result = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "publish_document");
+    const pages = await Promise.all(result.map(([, bytes]) => PDFDocument.load(bytes as unknown as Uint8Array)));
+    expect(pages.map(pdf => pdf.getPages().map(page => page.getRotation().angle))).toEqual([[180, 0], [90]]);
+  });
+});

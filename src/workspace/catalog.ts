@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -146,6 +146,13 @@ export const tools: Tool[] = [
     keywords: ["convert", "export", "document", "jpg"],
     accepts: ["pdf"],
     load: () => import("../components/PdfToImage").then(m => ({ default: m.PdfToImage })),
+  },
+  {
+    id: "pdfkit", name: "PDF Toolkit", category: "Files & PDFs", icon: "▤",
+    purpose: "Merge, split, rotate and compress PDF pages.",
+    keywords: ["reorder", "documents", "extract", "combine", "shrink", "downsample"],
+    accepts: ["pdf"],
+    load: () => import("../components/PdfToolkit").then(m => ({ default: m.PdfToolkit })),
   },
   {
     id: "metadata", name: "Metadata Inspector", category: "Files & PDFs", icon: "ⓘ",

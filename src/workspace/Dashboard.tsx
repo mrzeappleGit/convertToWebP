@@ -31,6 +31,7 @@ const icons = {
   contrast: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 3v18M12 6l5 1M12 10l8 1M12 14l7 1M12 18l4 1",
   crop: "M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",
   pdf: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6M9 17h4",
+  pdfkit: "M8 3h9l4 4v10H8ZM17 3v5h4M3 7v14h13M11 11h7M11 14h4",
   vcompress: "M3 3l6 6M3 9h6V3M21 21l-6-6M15 21v-6h6M15 9l6-6M15 3v6h6M9 15l-6 6M3 15h6v6",
   upload: "M12 16V3M7 8l5-5 5 5M3 14v5q0 2 2 2h14q2 0 2-2v-5",
   search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5",

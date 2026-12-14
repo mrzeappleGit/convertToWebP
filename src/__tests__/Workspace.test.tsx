@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(24);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(25);
+  });
+
+  it("opens PDF Toolkit from Files & PDFs without starting an export", async () => {
+    render(<App />);
+    click("Files & PDFs");
+    click("PDF Toolkit");
+    expect(await screen.findByRole("heading", { name: "PDF Toolkit" })).toBeVisible();
+    expect(button("Open PDF")).toBeEnabled();
+    expect(button("Export PDF")).toBeDisabled();
   });
 
   it("opens Image Comparison from Images with two empty slots", async () => {

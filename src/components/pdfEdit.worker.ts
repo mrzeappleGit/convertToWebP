@@ -1,0 +1,161 @@
+import {
+  degrees, JpegEmbedder, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream,
+  type PDFObject, type PDFPage,
+} from "pdf-lib";
+
+export type PageRef = { source: number; page: number; turns: number };
+export type PdfRequest = { inputs: Uint8Array[]; groups?: PageRef[][]; downsample?: boolean };
+export type PdfResult = { count: number; outputs: Uint8Array[] };
+const name = PDFName.of;
+const limit = 64 * 1024 * 1024;
+
+// Every indirect object is inspected separately. Descend into direct dictionaries
+// too, including fields inside the catalog and signature values inside widgets.
+function checkSignatures(value: PDFObject) {
+  if (value instanceof PDFArray) value.asArray().forEach(checkSignatures);
+  if (!(value instanceof PDFDict)) return;
+  const type = value.lookup(name("Type"));
+  if (type === name("Sig") || type === name("DocTimeStamp") || value.lookup(name("FT")) === name("Sig")
+    || value.has(name("ByteRange")) || value.has(name("DocMDP"))) {
+    throw Error("Signed PDFs and signature fields are unsupported. Open an unsigned copy.");
+  }
+  value.values().forEach(checkSignatures);
+}
+
+async function openPdf(bytes: Uint8Array) {
+  const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: true });
+  if (doc.isEncrypted || doc.context.trailerInfo.Encrypt) {
+    throw Error("Protected PDFs are unsupported. Open an unprotected copy.");
+  }
+  for (const [, object] of doc.context.enumerateIndirectObjects()) {
+    checkSignatures(object instanceof PDFRawStream ? object.dict : object);
+  }
+  if (!doc.getPageCount()) throw Error("This PDF has no pages.");
+  return doc;
+}
+
+async function inflateRgb(data: Uint8Array, size: number) {
+  const reader = new Response(data.slice()).body!.pipeThrough(new DecompressionStream("deflate")).getReader();
+  const pixels = new Uint8Array(size);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return pixels.subarray(0, offset);
+      pixels.set(value, offset);
+      offset += value.length;
+    }
+  } finally { await reader.cancel(); }
+}
+
+async function reduceImage(stream: PDFRawStream) {
+  const { dict, contents } = stream;
+  const get = (key: string) => dict.lookup(name(key));
+  if (get("Subtype") !== name("Image") || get("ColorSpace") !== name("DeviceRGB")
+    || Number(get("BitsPerComponent")) !== 8
+    || ["Decode", "DecodeParms", "Mask", "SMask", "ImageMask", "Alternates"].some(key => dict.has(name(key)))) return;
+  const w = Number(get("Width")), h = Number(get("Height"));
+  if (![w, h].every(v => Number.isInteger(v) && v > 1) || w * h > 24_000_000 || Math.max(w, h) < 512) return;
+  const width = Math.ceil(w / 2), height = Math.ceil(h / 2);
+  const filter = get("Filter");
+  let compressed: Uint8Array;
+  if (filter === name("DCTDecode")) {
+    const info = await JpegEmbedder.for(contents.slice());
+    if (info.width !== w || info.height !== h || info.colorSpace !== "DeviceRGB") return;
+    const bitmap = await createImageBitmap(new Blob([contents.slice()], { type: "image/jpeg" }), {
+      imageOrientation: "none", colorSpaceConversion: "none",
+    });
+    try {
+      if (bitmap.width !== w || bitmap.height !== h) return;
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext("2d")!.drawImage(bitmap, 0, 0, width, height);
+      const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+      if (jpeg.type !== "image/jpeg") return;
+      compressed = new Uint8Array(await jpeg.arrayBuffer());
+    } finally { bitmap.close(); }
+  } else {
+    if (filter && filter !== name("FlateDecode")) return;
+    const pixels = filter ? await inflateRgb(contents, w * h * 3) : contents;
+    if (pixels.length !== w * h * 3) throw Error("Invalid PDF image dimensions.");
+    const small = new Uint8Array(width * height * 3);
+    let i = 0;
+    for (let y = 0; y < h; y += 2) {
+      const row = y + 1 < h ? w * 3 : 0;
+      for (let x = 0; x < w; x += 2) {
+        const next = x + 1 < w ? 3 : 0;
+        for (let j = 0; j < 3; j++) {
+          const p = (y * w + x) * 3 + j;
+          small[i++] = Math.round((pixels[p] + pixels[p + next] + pixels[p + row] + pixels[p + row + next]) / 4);
+        }
+      }
+    }
+    compressed = dict.context.flateStream(small).contents;
+  }
+  if (compressed.length >= contents.length) return;
+  dict.set(name("Width"), PDFNumber.of(width));
+  dict.set(name("Height"), PDFNumber.of(height));
+  if (!filter) dict.set(name("Filter"), name("FlateDecode"));
+  return PDFRawStream.of(dict, compressed);
+}
+
+async function compress(doc: PDFDocument, downsample: boolean) {
+  for (const [ref, stream] of doc.context.enumerateIndirectObjects()) {
+    if (!(stream instanceof PDFRawStream) || stream.dict.has(name("F"))) continue;
+    const reduced = downsample && await reduceImage(stream);
+    if (reduced) doc.context.assign(ref, reduced);
+    else if (!stream.dict.has(name("Filter")) && !stream.dict.has(name("DecodeParms"))) {
+      const bytes = doc.context.flateStream(stream.contents).contents;
+      if (bytes.length + 24 < stream.contents.length) {
+        stream.dict.set(name("Filter"), name("FlateDecode"));
+        doc.context.assign(ref, PDFRawStream.of(stream.dict, bytes));
+      }
+    }
+  }
+}
+
+export async function writePdf(inputs: Uint8Array[], groups: PageRef[][], downsample: boolean): Promise<Uint8Array[]> {
+  if (!groups.length || groups.some(group => !group.length)) throw Error("Select at least one page per output.");
+  const sources = await Promise.all(inputs.map(openPdf));
+  const outputs: Uint8Array[] = [];
+  let total = 0;
+  for (const group of groups) {
+    const output = await PDFDocument.create({ updateMetadata: false });
+    const pages: PDFPage[] = [];
+    // Copy each source in one pass so repeated pages share fonts and images
+    // but receive independent page dictionaries and rotation values.
+    for (const [source, doc] of sources.entries()) {
+      const positions = group.flatMap((page, index) => page.source === source ? [index] : []);
+      const copied = await output.copyPages(doc, positions.map(i => group[i].page));
+      positions.forEach((position, i) => { pages[position] = copied[i]; });
+    }
+    group.forEach(({ turns }, i) => {
+      const page = pages[i];
+      if (!page || !Number.isInteger(turns)) throw Error("Invalid PDF page or rotation.");
+      page.setRotation(degrees((page.getRotation().angle + 90 * turns) % 360));
+      output.addPage(page);
+    });
+    await compress(output, downsample);
+    const bytes = await output.save({ useObjectStreams: true });
+    total += bytes.length;
+    if (bytes.length > limit || total > limit * 2) throw Error("Export exceeds 64 MiB per file or 128 MiB total.");
+    const reopened = await openPdf(bytes);
+    if (reopened.getPageCount() !== group.length ||
+        reopened.getPages().some((p, i) => p.getRotation().angle !== pages[i].getRotation().angle)) {
+      throw Error("Could not verify the exported pages.");
+    }
+    outputs.push(bytes);
+  }
+  return outputs;
+}
+
+export async function processPdf({ inputs, groups, downsample }: PdfRequest): Promise<PdfResult> {
+  if (!groups) return { count: (await openPdf(inputs[0])).getPageCount(), outputs: [] };
+  return { count: groups.length, outputs: await writePdf(inputs, groups, downsample === true) };
+}
+
+if (typeof document === "undefined" && typeof self !== "undefined") {
+  self.onmessage = async ({ data }: MessageEvent<PdfRequest>) => {
+    try { self.postMessage(await processPdf(data)); }
+    catch (error) { self.postMessage({ error: String(error) }); }
+  };
+}
