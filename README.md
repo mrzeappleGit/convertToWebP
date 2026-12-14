@@ -328,7 +328,7 @@ Desktop verification for automation ran on Windows. macOS and Linux still need s
 
 ## Themes
 
-10 built-in themes with live switching
+Open **Menu → Theme** to preview 12 dark and 8 light themes. Select a palette to apply it immediately, or press Escape to keep your current theme.
 
 | Theme | Style |
 |---|---|
@@ -341,7 +341,17 @@ Desktop verification for automation ran on Windows. macOS and Linux still need s
 | **Textbook** | Red + blue on dark navy |
 | **Neon City** | Yellow + pink on deep violet (cyberpunk) |
 | **Cipher** | Bright teal on near-black |
-| **Bone** | Green + teal on warm light beige (light mode) |
+| **Rosewood** | Pink + apricot on dark burgundy |
+| **Lagoon** | Aquamarine + gold on deep ocean blue |
+| **Eclipse** | White + yellow on pure black |
+| **Bone** | Green + teal on warm light beige |
+| **Arctic** | Blue + teal on ice blue |
+| **Blossom** | Raspberry + plum on blush pink |
+| **Lavender** | Amethyst + indigo on pale lilac |
+| **Terracotta** | Burnt sienna + teal on peach |
+| **Spearmint** | Emerald + blue on pale mint |
+| **Buttercup** | Amber + olive on buttercream |
+| **Porcelain** | Ink + steel blue on white |
 
 Theme selection persists across sessions.
 

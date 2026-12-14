@@ -12,6 +12,7 @@ import "./styles/layout.css";
 import { Workspace } from "./workspace/Workspace";
 import { Icon } from "./workspace/Dashboard";
 import { ToolSearch } from "./workspace/ToolSearch";
+import { ThemePicker } from "./workspace/ThemePicker";
 import { InputChooserProvider } from "./workspace/InputChooser";
 import { useChooseInput } from "./workspace/chooser";
 import { InputProvider } from "./workspace/InputProvider";
@@ -95,7 +96,7 @@ function Shell() {
   const { settings, updateSettings } = useSettings();
   const [activeLabel, setActiveLabel] = useState("Home");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [themeSub, setThemeSub] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [licOpen, setLicOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -103,6 +104,7 @@ function Shell() {
   const menuRef = useRef<HTMLDivElement>(null);
   useDismissOnGoTo(() => {
     setMenuOpen(false);
+    setThemesOpen(false);
     setSearchOpen(false);
     setAboutOpen(false);
     setLicOpen(false);
@@ -157,7 +159,7 @@ function Shell() {
     if (!menuOpen) return;
     const h = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false); setThemeSub(false);
+        setMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", h);
@@ -166,8 +168,7 @@ function Shell() {
 
   const handleThemeChange = (id: string) => {
     updateSettings({ theme: id });
-    applyTheme(id);
-    setMenuOpen(false); setThemeSub(false);
+    setThemesOpen(false);
   };
 
   const checkUpdates = async (silent = false) => {
@@ -233,7 +234,7 @@ function Shell() {
         </button>
         <div ref={menuRef} style={{ position: "relative", display: "flex", alignItems: "center", flexShrink: 0 }}>
           <button aria-label="Menu" aria-expanded={menuOpen} className={`wwk-iconbtn ${menuOpen ? "active" : ""}`}
-            onClick={e => { e.stopPropagation(); setMenuOpen(!menuOpen); setThemeSub(false); }}
+            onClick={e => { e.stopPropagation(); setMenuOpen(!menuOpen); }}
             style={{ position: "relative" }}>
             ☰
             {hasUpdate && (
@@ -246,27 +247,17 @@ function Shell() {
           </button>
           {menuOpen && (
             <div className="wwk-menu">
-              <button className="wwk-menu-item" onClick={() => setThemeSub(!themeSub)}>
+              <button className="wwk-menu-item" aria-haspopup="dialog" onClick={() => {
+                menuRef.current?.querySelector("button")?.focus();
+                setMenuOpen(false);
+                setThemesOpen(true);
+              }}>
                 <span className="item-left">⚙ Theme</span>
                 <span className="item-right">
                   <span>{THEMES.find(t => t.id === settings.theme)?.name}</span>
-                  <span style={{ fontSize: 9, transition: "transform 0.15s", transform: themeSub ? "rotate(90deg)" : "none" }}>›</span>
+                  <Icon name="next" size={13} />
                 </span>
               </button>
-              {themeSub && (
-                <div className="wwk-submenu">
-                  {THEMES.map(th => (
-                    <button key={th.id} className={`wwk-theme-row ${settings.theme === th.id ? "active" : ""}`}
-                      onClick={() => handleThemeChange(th.id)}>
-                      <span className="wwk-theme-swatch" style={{
-                        background: `linear-gradient(135deg, ${th.swatch[0]} 0 50%, ${th.swatch[1]} 50% 80%, ${th.swatch[2]} 80%)`
-                      }} />
-                      <span style={{ flex: 1 }}>{th.name}</span>
-                      {settings.theme === th.id && <span style={{ color: "var(--primary)" }}>✓</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
               <div className="wwk-menu-sep" />
               <button className="wwk-menu-item" onClick={() => { checkUpdates(); setMenuOpen(false); setAboutOpen(true); }}>
                 <span className="item-left">
@@ -302,6 +293,7 @@ function Shell() {
 
       <Workspace onTitle={setActiveLabel} />
       {searchOpen && <ToolSearch open={id => dispatch({ open: id })} onClose={() => setSearchOpen(false)} />}
+      {themesOpen && <ThemePicker current={settings.theme} onSelect={handleThemeChange} onClose={() => setThemesOpen(false)} />}
 
       {modelsOpen && <Suspense fallback={null}>
         <ModelManager onClose={() => setModelsOpen(false)} />

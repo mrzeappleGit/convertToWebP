@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import App from "../App";
 
 describe("App shell", () => {
@@ -35,6 +35,28 @@ describe("App shell", () => {
     expect(document.documentElement).toHaveAttribute("data-theme", "bone");
     expect(localStorage.getItem("wwk-theme")).toBe("bone");
   });
+  it("shows the current palette in the picker and keeps it on Escape", () => {
+    render(<App />);
+    const menu = screen.getByRole("button", { name: "Menu" });
+    const openPicker = () => {
+      fireEvent.click(menu);
+      fireEvent.click(screen.getByText(/Theme/));
+      return screen.getByRole("dialog", { name: "Choose a theme" });
+    };
+    const picker = within(openPicker());
+    expect(within(picker.getByRole("region", { name: "Dark" })).getAllByRole("button")).toHaveLength(12);
+    expect(within(picker.getByRole("region", { name: "Light" })).getAllByRole("button")).toHaveLength(8);
+    fireEvent.click(picker.getByRole("button", { name: "Spearmint" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "spearmint");
+    expect(menu).toHaveFocus();
+    const reopened = openPicker();
+    expect(within(reopened).getByRole("button", { pressed: true })).toHaveAccessibleName("Spearmint");
+    fireEvent.keyDown(reopened, { key: "Escape" });
+    expect(reopened).not.toBeInTheDocument();
+    expect(localStorage.getItem("wwk-theme")).toBe("spearmint");
+    expect(menu).toHaveFocus();
+  });
+
   it("opens the hamburger menu when clicked", () => {
     render(<App />);
     fireEvent.click(screen.getByText("☰"));

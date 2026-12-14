@@ -16,8 +16,8 @@
 .ws-shell {
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
-[data-theme="bone"] :is(.wwk-app, .ws-modal) { --ws-star: #915407; --ws-violet: #6c479e; }
-[data-theme="bone"] .ws-pane .wwk-log { background: var(--bg); }
+.wwk-light :is(.wwk-app, .ws-modal) { --ws-star: #915407; --ws-violet: #6c479e; }
+.wwk-light .ws-pane .wwk-log { background: var(--bg); }
 [data-theme="textbook"] :is(.wwk-app, .ws-modal) { --ws-accent: color-mix(in oklab, var(--primary) 50%, var(--text)); }
 
 .ws-shell :is(.ws-strip, .ws-nav, .ws-dashboard, .ws-drawer) button {
