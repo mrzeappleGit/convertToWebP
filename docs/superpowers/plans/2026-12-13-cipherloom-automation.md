@@ -44,17 +44,17 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `saveRecord(kind: string, id: string, version: number, value: Options): Promise<void>` and `presetOptions(tool: ToolId, draft: Options): Options`. Provide typed adapters per tool.
 
-- [ ] Add `Presets · Custom Presets` checks. `expect(presetOptions("crop",{aspect:"1:1",x:8,path:"a"})).toEqual({aspect:"1:1"})`. Table-test all 32 IDs for explicit support or no reusable settings, old versions, invalid values and no side effects on apply.
+- [x] Add `Presets · Custom Presets` checks. `expect(presetOptions("crop",{aspect:"1:1",x:8,path:"a"})).toEqual({aspect:"1:1"})`. Table-test all 32 IDs for explicit support or no reusable settings, old versions, invalid values and no side effects on apply.
 
-- [ ] Run `npm.cmd test -- Presets` and `cargo test --manifest-path src-tauri/Cargo.toml library`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- Presets` and `cargo test --manifest-path src-tauri/Cargo.toml library`. Confirm the missing behavior fails.
 
-- [ ] Implement atomic, validated named storage with list, load, duplicate, rename and delete. Keep incompatible versions intact. Use per-tool allowlists excluding paths, content and selections.
+- [x] Implement atomic, validated named storage with list, load, duplicate, rename and delete. Keep incompatible versions intact. Use per-tool allowlists excluding paths, content and selections.
 
-- [ ] Attach controls to every configurable panel, including legacy tools. Persist crop ratio and rename rules without geometry or file choices. Hide controls with no settings. Apply by value through unsaved-work guards and support the same values in workflow steps.
+- [x] Attach controls to every configurable panel, including legacy tools. Persist crop ratio and rename rules without geometry or file choices. Hide controls with no settings. Apply by value through unsaved-work guards and support the same values in workflow steps.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Save named reusable tool settings locally"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Save named reusable tool settings locally"`.
 
 ### Task 2 · Brand Kits
 
@@ -62,15 +62,15 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `resolveKit(id: string): Promise<BrandSnapshot>` with logo path and fingerprint, colors and installed fonts. Use `saveRecord`.
 
-- [ ] Add `BrandKits · Brand Kits` checks. `expect(snapshot.colors[0]).toBe("#224466")` after editing the saved kit. Test replaced logos, missing fonts, renamed kits, deleted assets and canceled application.
+- [x] Add `BrandKits · Brand Kits` checks. `expect(snapshot.colors[0]).toBe("#224466")` after editing the saved kit. Test replaced logos, missing fonts, renamed kits, deleted assets and canceled application.
 
-- [ ] Run `npm.cmd test -- BrandKits` and `cargo test --manifest-path src-tauri/Cargo.toml brand`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- BrandKits` and `cargo test --manifest-path src-tauri/Cargo.toml brand`. Confirm the missing behavior fails.
 
-- [ ] Create named kit editing and previews. Resolve asset references before export, pin approved values and detect changes. Offer kit choices in watermark, annotation and caption styling with an explicit missing-asset error.
+- [x] Create named kit editing and previews. Resolve asset references before export, pin approved values and detect changes. Offer kit choices in watermark, annotation and caption styling with an explicit missing-asset error.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Reuse verified brand assets across tools"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Reuse verified brand assets across tools"`.
 
 ### Task 3 · Session queue and safe manual exports
 
@@ -78,19 +78,19 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `enqueue(job: JobSpec): string`, `pauseQueue(paused: boolean): void`, `cancelRun(id: string): Promise<void>`, `retryFailed(id: string): Promise<string>`. JobSpec identifies a run, source stamp, path, operation settings, dependencies and output target.
 
-- [ ] Add `JobQueue · Session queue and safe manual exports` checks. `expect(maxActiveHeavyJobs).toBe(1)`. Assert paused folders stop between files, edits or deletion before read, publish or retry block that source, canceled jobs cannot publish, retry preserves successes, and quit and install protect pending jobs.
+- [x] Add `JobQueue · Session queue and safe manual exports` checks. `expect(maxActiveHeavyJobs).toBe(1)`. Assert paused folders stop between files, edits or deletion before read, publish or retry block that source, canceled jobs cannot publish, retry preserves successes, and quit and install protect pending jobs.
 
-- [ ] Run `npm.cmd test -- JobQueue` and `cargo test --manifest-path src-tauri/Cargo.toml queue`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- JobQueue` and `cargo test --manifest-path src-tauri/Cargo.toml queue`. Confirm the missing behavior fails.
 
-- [ ] Snapshot identity, size and modification time at enqueue for every source, including all parts of a join. Retain references and stamps only, with no session-long media copies. Check again natively before reading, publishing and retrying. If any input changes or disappears, discard unpublished results for that source and require a fresh run. Use private per-run staging, cancellation-aware publication and collision-safe outputs. Keep progress and errors per file and branch.
+- [x] Snapshot identity, size and modification time at enqueue for every source, including all parts of a join. Retain references and stamps only, with no session-long media copies. Check again natively before reading, publishing and retrying. If any input changes or disappears, discard unpublished results for that source and require a fresh run. Use private per-run staging, cancellation-aware publication and collision-safe outputs. Keep progress and errors per file and branch.
 
-- [ ] Use one scheduler and a visible 500-pending-file cap. Reject an oversized submission before enqueueing any files and explain how to split it. Test 500 accepted and 501 rejected against an empty queue. Stop new steps on pause. Resume or cancel with cleanup before quit, then run ordinary dirty guards. Handle pending model work and late child events.
+- [x] Use one scheduler and a visible 500-pending-file cap. Reject an oversized submission before enqueueing any files and explain how to split it. Test 500 accepted and 501 rejected against an empty queue. Stop new steps on pause. Resume or cancel with cleanup before quit, then run ordinary dirty guards. Handle pending model work and late child events.
 
-- [ ] Connect ImageConverter, VideoConverter, VideoCompressor, Gif, Audio, new batch and media exports, PDF Toolkit and model inference. Split folders by file. Replace direct destination writes in queued paths. Keep quick saves, live previews and in-place File Renamer outside the queue.
+- [x] Connect ImageConverter, VideoConverter, VideoCompressor, Gif, Audio, new batch and media exports, PDF Toolkit and model inference. Split folders by file. Replace direct destination writes in queued paths. Keep quick saves, live previews and in-place File Renamer outside the queue.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Queue manual exports with cancellation and file guards"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Queue manual exports with cancellation and file guards"`.
 
 ### Task 4 · Workflow Builder and Steps
 
@@ -98,19 +98,19 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `type Graph = {version:1,id:string,nodes:NodeSpec[],edges:Edge[],positions:Record<string,[number,number]>}`. `validate(graph: Graph): Issue[]`, `previewRun(graph: Graph, paths: string[]): Promise<RunPreview>` and `runWorkflow(preview: RunPreview): string[]` call the shared queue.
 
-- [ ] Add `WorkflowSteps · Workflow Builder and Steps` checks and test rejected targets in `R/workflow.rs` using `cargo test --manifest-path src-tauri/Cargo.toml workflow` before and after implementation. `expect(validate(cycle).length).toBeGreaterThan(0)`. Reject disconnected paths, merges, incompatible ports, invalid settings, missing destinations and models. Test equal outputs from saved and reopened linear graphs, stored preset independence, a stale run preview after settings change and canceled Run.
+- [x] Add `WorkflowSteps · Workflow Builder and Steps` checks and test rejected targets in `R/workflow.rs` using `cargo test --manifest-path src-tauri/Cargo.toml workflow` before and after implementation. `expect(validate(cycle).length).toBeGreaterThan(0)`. Reject disconnected paths, merges, incompatible ports, invalid settings, missing destinations and models. Test equal outputs from saved and reopened linear graphs, stored preset independence, a stale run preview after settings change and canceled Run.
 
-- [ ] Run `npm.cmd test -- WorkflowSteps`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- WorkflowSteps`. Confirm the missing behavior fails.
 
-- [ ] Define stable node IDs, operation settings, typed edges and named export destinations. Validate native file targets and settings again at the execution boundary in R/workflow.rs. Require one input, valid directed paths and Export or Skip terminals. Store a single graph and undo history. Never mutate a saved or running definition through the editor.
+- [x] Define stable node IDs, operation settings, typed edges and named export destinations. Validate native file targets and settings again at the execution boundary in R/workflow.rs. Require one input, valid directed paths and Export or Skip terminals. Store a single graph and undo history. Never mutate a saved or running definition through the editor.
 
-- [ ] Implement blank, save, duplicate, open, add, reorder, configure, undo and remove. List prerequisites and interactive exclusions. Accept file, selection or top-level folder. Preview destination names, prompt for missing settings and enqueue only on Run.
+- [x] Implement blank, save, duplicate, open, add, reorder, configure, undo and remove. List prerequisites and interactive exclusions. Accept file, selection or top-level folder. Preview destination names, prompt for missing settings and enqueue only on Run.
 
-- [ ] Register fit, resize, crop, format conversion with quality or target bytes, metadata cleanup, watermark, background removal, SVG optimization, copy naming and export. Reuse earlier operations with validated settings. Execute image workflows end to end without opening tool tabs.
+- [x] Register fit, resize, crop, format conversion with quality or target bytes, metadata cleanup, watermark, background removal, SVG optimization, copy naming and export. Reuse earlier operations with validated settings. Execute image workflows end to end without opening tool tabs.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Build and run linear workflows"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Build and run linear workflows"`.
 
 ### Task 5 · Advanced editor and conditional branches
 
@@ -118,19 +118,19 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `isLinear(graph: Graph): boolean`, `copyPath(graph: Graph, ids: string[]): Graph` and `selectEdges(node: NodeSpec, facts: FileFacts): Edge[]`. Use `validate` and `previewRun` for both editors.
 
-- [ ] Add `Advanced · Advanced editor and conditional branches` checks. `expect(afterRoundTrip).toEqual(originalGraph)` with custom positions, undo and multiple outputs. Check keyboard connections, read-only branch outline, declined path copy, both condition outcomes, explicit Skip and sibling success on one failure.
+- [x] Add `Advanced · Advanced editor and conditional branches` checks. `expect(afterRoundTrip).toEqual(originalGraph)` with custom positions, undo and multiple outputs. Check keyboard connections, read-only branch outline, declined path copy, both condition outcomes, explicit Skip and sibling success on one failure.
 
-- [ ] Run `npm.cmd test -- Advanced`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- Advanced`. Confirm the missing behavior fails.
 
-- [ ] Add keyboard and pointer connections, pan, zoom, layout and an accessible list alternative. Preserve settings, positions and undo when switching. With branches or conditions show every route read-only in Steps. Confirm exclusions before creating a separate unconditional copy.
+- [x] Add keyboard and pointer connections, pan, zoom, layout and an accessible list alternative. Preserve settings, positions and undo when switching. With branches or conditions show every route read-only in Steps. Confirm exclusions before creating a separate unconditional copy.
 
-- [ ] Implement fan-out and true or false routes on current type, byte size, width, height and duration. Make unavailable facts explicit. Show per-branch estimates when actual destinations depend on a condition. Share intermediates safely, release after last consumer and recompute only needed dependencies for failed outputs.
+- [x] Implement fan-out and true or false routes on current type, byte size, width, height and duration. Make unavailable facts explicit. Show per-branch estimates when actual destinations depend on a condition. Share intermediates safely, release after last consumer and recompute only needed dependencies for failed outputs.
 
-- [ ] Add fixed single-clip trim, video and audio conversion, extraction of audio or frames and caption generation. Check prerequisites, orientation, time ranges, source stamps and target uniqueness before publishing independent branch results.
+- [x] Add fixed single-clip trim, video and audio conversion, extraction of audio or frames and caption generation. Check prerequisites, orientation, time ranges, source stamps and target uniqueness before publishing independent branch results.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Edit and run branching workflows without flattening"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Edit and run branching workflows without flattening"`.
 
 ### Task 6 · Six editable templates
 
@@ -138,17 +138,17 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `templates(): readonly Graph[]` and `instantiate(template: Graph): Graph` using the common graph validator and operation registry.
 
-- [ ] Add `Templates · Six editable templates` checks. `expect(templates()).toHaveLength(6)`. Assert three YouTube destinations, three social sizes, codec pairs, privacy skips, logo prerequisites and missing settings that prevent Run.
+- [x] Add `Templates · Six editable templates` checks. `expect(templates()).toHaveLength(6)`. Assert three YouTube destinations, three social sizes, codec pairs, privacy skips, logo prerequisites and missing settings that prevent Run.
 
-- [ ] Run `npm.cmd test -- Templates`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- Templates`. Confirm the missing behavior fails.
 
-- [ ] Create editable copies for Website Image Optimizer (fit 1920 px, clean, slug, target 200 KB WebP), YouTube Publishing Kit (MP4, thumbnail and SRT), Social Media Export Pack (square, portrait and vertical), Podcast Audio Preparation (WAV and MP3), Client Branding Pack (logo, web and social) and Privacy and Metadata Cleanup (verify or skip).
+- [x] Create editable copies for Website Image Optimizer (fit 1920 px, clean, slug, target 200 KB WebP), YouTube Publishing Kit (MP4, thumbnail and SRT), Social Media Export Pack (square, portrait and vertical), Podcast Audio Preparation (WAV and MP3), Client Branding Pack (logo, web and social) and Privacy and Metadata Cleanup (verify or skip).
 
-- [ ] Prompt for destination, time, kit, model and other required values before running. Keep the supplied templates immutable. Exercise each through the production runner.
+- [x] Prompt for destination, time, kit, model and other required values before running. Keep the supplied templates immutable. Exercise each through the production runner.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Ship six editable workflow templates"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Ship six editable workflow templates"`.
 
 ### Task 7 · Watch Folders
 
@@ -156,19 +156,19 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `previewWatch(draft: WatchDraft): Promise<WatchPreview>`, `enableWatch(preview: WatchPreview): Promise<string>` and `pauseWatch(id: string, paused: boolean): Promise<void>`. Use `previewRun` and `runWorkflow` with pinned graph, kit and destination values.
 
-- [ ] Add `WatchFolders · Watch Folders` checks. `expect(enqueuedNames).toEqual(["fresh.png"])` after baseline, temporary rename, duplicate events, overwrite, atomic replacement and resume. Exercise nested paths, aliases, redirected output after preview, edited kits, missing assets and a full queue.
+- [x] Add `WatchFolders · Watch Folders` checks. `expect(enqueuedNames).toEqual(["fresh.png"])` after baseline, temporary rename, duplicate events, overwrite, atomic replacement and resume. Exercise nested paths, aliases, redirected output after preview, edited kits, missing assets and a full queue.
 
-- [ ] Run `npm.cmd test -- WatchFolders` and `cargo test --manifest-path src-tauri/Cargo.toml watch`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- WatchFolders` and `cargo test --manifest-path src-tauri/Cargo.toml watch`. Confirm the missing behavior fails.
 
-- [ ] Dry-run before explicit enablement. Resolve all active input and output trees, reject cross-watch overlaps and links and revalidate before writes. Show active watches, skipped files, manual retry, pause, disable and explicit reapproval of changed settings.
+- [x] Dry-run before explicit enablement. Resolve all active input and output trees, reject cross-watch overlaps and links and revalidate before writes. Show active watches, skipped files, manual retry, pause, disable and explicit reapproval of changed settings.
 
-- [ ] Only while open, baseline existing top-level names on enable, startup and resume. Observe new names, exclude links, directories and temporary files, debounce duplicates and check stable size, modification time and readability before queueing. No backlog or repeat by filename.
+- [x] Only while open, baseline existing top-level names on enable, startup and resume. Observe new names, exclude links, directories and temporary files, debounce duplicates and check stable size, modification time and readability before queueing. No backlog or repeat by filename.
 
-- [ ] Keep watch settings independent of edited presets. Pause visibly if assets change, prerequisites disappear or the queue fills. Tear down subscriptions on pause, disable or shutdown.
+- [x] Keep watch settings independent of edited presets. Pause visibly if assets change, prerequisites disappear or the queue fills. Tear down subscriptions on pause, disable or shutdown.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Run explicitly enabled folder workflows safely"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Run explicitly enabled folder workflows safely"`.
 
 ### Task 8 · Quick Actions
 
@@ -176,28 +176,38 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 
 **Interfaces:** `searchActions(query: string): ActionResult[]` and `set_shortcut(binding: Option<String>) -> ()`. Action results identify a tool, preset or workflow by stable ID.
 
-- [ ] Add `QuickActions · Quick Actions` checks. `expect(runWorkflow).not.toHaveBeenCalled()` after opening a matched workflow. Verify keyboard navigation, conflicts, disabled or unsupported shortcuts, replacement guards, focus restoration and Ctrl+K or Cmd+K.
+- [x] Add `QuickActions · Quick Actions` checks. `expect(runWorkflow).not.toHaveBeenCalled()` after opening a matched workflow. Verify keyboard navigation, conflicts, disabled or unsupported shortcuts, replacement guards, focus restoration and Ctrl+K or Cmd+K.
 
-- [ ] Run `npm.cmd test -- QuickActions` and `cargo test --manifest-path src-tauri/Cargo.toml shortcut`. Confirm the missing behavior fails.
+- [x] Run `npm.cmd test -- QuickActions` and `cargo test --manifest-path src-tauri/Cargo.toml shortcut`. Confirm the missing behavior fails.
 
-- [ ] Extend existing search with grouped preset and workflow matches. Load definitions on demand and show settings, input and destination confirmation before explicit Run.
+- [x] Extend existing search with grouped preset and workflow matches. Load definitions on demand and show settings, input and destination confirmation before explicit Run.
 
-- [ ] Offer an opt-in app-running global shortcut, preserve the old binding on failure, bring the window forward on activation and unregister on disable or exit. Keep in-app shortcuts independent.
+- [x] Offer an opt-in app-running global shortcut, preserve the old binding on failure, bring the window forward on activation and unregister on disable or exit. Keep in-app shortcuts independent.
 
-- [ ] Repeat the focused commands. Expect all relevant cases to pass.
+- [x] Repeat the focused commands. Expect all relevant cases to pass.
 
-- [ ] Stage only this task’s files and commit with `git commit -m "Launch tools presets and workflows from search"`.
+- [x] Stage only this task’s files and commit with `git commit -m "Launch tools presets and workflows from search"`.
 
 ## Phase 3 Windows milestone
 
-- [ ] Run `npm.cmd test`, `cargo test --manifest-path src-tauri/Cargo.toml` and `git diff --check`. Require zero failures. Compare `npm.cmd run lint` with the pre-phase baseline and resolve new findings.
+- [x] Run `npm.cmd test`, `cargo test --manifest-path src-tauri/Cargo.toml` and `git diff --check`. Require zero failures. Compare `npm.cmd run lint` with the pre-phase baseline and resolve new findings.
 
-- [ ] Run `npm.cmd run tauri build -- --no-bundle`. Expect type checking, bundling and native compilation to pass. Preserve a verified copy as `src-tauri/target/release/CipherLoom-Toolkit-3.exe` alongside resources. Keep earlier builds.
+- [x] Run `npm.cmd run tauri build -- --no-bundle`. Expect type checking, bundling and native compilation to pass. Preserve a verified copy as `src-tauri/target/release/CipherLoom-Toolkit-3.exe` alongside resources. Keep earlier builds.
 
-- [ ] Open the packaged app with a fresh profile. Check 32 tools, Home routing, search, favorites, tabs, close and update guards, light and dark themes, every theme at 800 × 500 and 1200 × 700. Compare three cold starts against the existing build on this machine. Confirm immediate themed background, no white flash, no eager tool chunks and no new startup requests.
+- [x] Open the packaged app with a fresh profile. Check 32 tools, Home routing, search, favorites, tabs, close and update guards, light and dark themes, every theme at 800 × 500 and 1200 × 700. Compare three cold starts against the existing build on this machine. Confirm immediate themed background, no white flash, no eager tool chunks and no new startup requests.
 
-- [ ] Run all six templates with real files offline. Compare Steps and Advanced exports, inspect a failed branch and retry, replace a source, redirect an output, overflow the queue and test watch pause and restart. Verify no media history or startup model probes.
+- [x] Run all six templates with real files offline. Compare Steps and Advanced exports, inspect a failed branch and retry, replace a source, redirect an output, overflow the queue and test watch pause and restart. Verify no media history or startup model probes.
 
-- [ ] Verify native shortcuts, capture and offline inference on the test platform. Review the complete diff against `ea59a9c` and confirm the final executable and accompanying resources match the tested build.
+- [x] Verify native shortcuts, capture and offline inference on the test platform. Review the complete diff against `ea59a9c` and confirm the final executable and accompanying resources match the tested build.
 
-- [ ] Update `README.md` with actual controls, formats, limitations and tested platforms. Record phase results here, commit the guide and checklist by path and review the phase diff before continuing.
+- [x] Update `README.md` with actual controls, formats, limitations and tested platforms. Record phase results here, commit the guide and checklist by path and review the phase diff before continuing.
+
+Windows verification on 14 December 2026 at d76b913
+
+- All 588 frontend tests and 110 standard Rust tests passed. Four additional offline fixture tests passed with local model weights and real media. The separate network download test was excluded. TypeScript, Vite, the release build and Git whitespace checks passed.
+- Repository-wide ESLint still reports generated files under src-tauri/target, the pre-existing Vite configuration issue and 28 tracked src errors. A rule, file and message comparison against the 29-error baseline found no new source errors.
+- The local Windows build reached Home in 624, 873 and 746 ms on fresh profiles. Earlier measurements on this machine were 1,363, 941 and 983 ms for Phase 2 and 1,405, 735 and 848 ms for the 18-tool build. A launch probe sampled the client background 264 times over about two seconds and found no white screen. Startup loaded the shell and library without tool panels or model probes. The existing delayed release check remains.
+- Checked all 32 tools, Home routing, tabs, favorites and automation pages in ten themes at 800 × 500 and 1200 × 700. Checked unsaved draft and pending-queue guards, the update guard in tests, and native Windows screen capture. One immediate automated Ctrl+K attempt timed out at first paint. Three repeats with 250 ms for initialization reached grouped results and staged a preset and workflow with explicit confirmation. Canceling a replacement kept both drafts. A real Windows registration conflict kept the previous key. A WM_HOTKEY message to the test process restored the minimized app to the foreground. Restart restored the binding, and disabling it released the key.
+- The six built-in templates created twelve inspected outputs from offline fixtures. Checked WebP dimensions and size, H.264/AAC and a still frame, offline speech and SRT, three social sizes, WAV and MP3, visible branding on both copies and verified JPEG cleanup with unsupported files skipped. Reopened Steps and Advanced exports matched byte-for-byte. Checked conditional routing, partial failure and retry, replaced sources and redirected destinations. Verified offline segmentation, speech and native capture.
+- Watches ignored existing and nested files, coalesced temporary renames, skipped replacements until manual approval, kept approved settings through library edits and restart, and paused on a missing logo, a redirected folder or a full queue. With 499 queued files and three arrivals, one ran automatically and the other two stayed available for manual submission. No automatic backlog after resume or restart. Session job paths were absent from saved watch definitions.
+- Verified the SHA-256 of the packaged executable against the tested build and both companion binaries against their sources. Kept the two earlier milestones, the release version and the local branch. macOS and Linux desktop behavior remains unverified.

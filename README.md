@@ -2,7 +2,7 @@
 
 ![CipherLoom](branding/CipherLoomBanner.png)
 
-A desktop toolkit for web developers, designers and content creators. Use 32 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Built with Tauri, React and Rust.
+A desktop toolkit for web developers, designers and content creators. Use 32 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Connect tools in [workflows](#automation), save presets and brand kits, or watch a folder for new files. Built with Tauri, React and Rust.
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -23,7 +23,7 @@ macOS builds bundle FFmpeg. On Windows, keep the `resources` folder beside the e
 
 CipherLoom starts on **Home** with up to four favorites and your three most recent inputs. Browse **All tools** or a category in the sidebar. In a narrow window, use **Open navigation** beside Home. Select the star on a tool to add it to **Favorites** or remove it.
 
-Open **Find a tool** with **Ctrl+K** on Windows and Linux or **Cmd+K** on macOS. Try `resize webp` or `shrink mp4`. Use **↑** and **↓** to highlight a result, **Enter** to open it, and **Esc** to dismiss search.
+Open **Find a tool** with **Ctrl+K** on Windows and Linux or **Cmd+K** on macOS. Try `resize webp`, `shrink mp4` or the name of a [saved preset or workflow](#quick-actions). Use **↑** and **↓** to highlight a result, **Enter** to open it, and **Esc** to dismiss search.
 
 Each tool opens in one tab. Selecting it again returns to your work. With a tab focused, **←** and **→** switch tools. You can visit Home while a video converts and return to its tab to check progress.
 
@@ -239,6 +239,91 @@ Save a UTF-8 SRT or VTT file, or choose a position, font, size and color to rend
 
 The desktop checks for these tools ran on Windows. Other platforms need separate testing.
 
+## Automation
+
+To try a workflow, choose **Workflow Builder → Website Image Optimizer → Use template**. Choose an output folder, select a photo and choose **Preview run**. Check the filename and choose **Run**. The finished WebP appears in **Queue**.
+
+### Custom Presets
+
+Open a configurable tool, adjust its controls and choose **Custom Presets**. Enter a name and choose **Save new**. **Apply** copies the settings into your draft. It never starts a job. **Update** saves your current controls over the named preset. Enter a new name before choosing **Rename**, or choose **Duplicate** to start a separate copy.
+
+When you change QR error correction with a preset, choose **Refresh preview** to regenerate the code before saving. Some tools show preset controls only after you open a file.
+
+Presets exclude documents, source and destination paths, file selections and crop coordinates. Image Crop remembers the aspect ratio. File Renamer remembers the naming rules. Screen Color Picker, Video Trimmer and Contrast Checker have no reusable settings separate from the input or selection.
+
+### Brand Kits
+
+In **Automation → Brand Kits**, enter a name, add up to eight colors and four installed fonts, and choose an optional local logo. Choose **Save kit**. In Watermark Studio, Screenshot Editor or Automatic Captions, open a file, choose **Brand kit**, select the kit and choose **Apply kit**. In Screenshot Editor, this affects new annotations.
+
+The kit stores references to your assets. Keep the original logo and fonts available. If a file changes, choose it again in the editor and save the kit. Existing runs keep their approved settings.
+
+### Processing queue
+
+Open **Automation → Queue** to check manual exports, workflow runs and watched files. Up to 500 files can wait at once. Split larger batches into smaller groups. **Pause queue** lets the current operation finish and holds new work. **Cancel run** discards unfinished output and keeps completed files.
+
+**Retry failed** uses the original settings and leaves successful outputs alone. If an input changed or disappeared, start a fresh run. For background removal, saving an edited cutout or generating a transcript, use the original tool to start again. The queue is local to this session. Quitting or installing an update requires finishing or canceling pending work.
+
+Source checks compare file identity, length and modification time. An in-place change that preserves both length and timestamp can go undetected. Some CPU operations finish their current calculation before cancellation completes.
+
+### Workflow Builder
+
+1. Choose **Workflow Builder → New**, enter a name, select an **Action** and choose **Add step**. Use **Move up**, **Move down**, **Remove** and **Undo** to refine the sequence. **Custom Presets** copies compatible settings into the step.
+2. Choose a destination name and an existing folder for each export. **Save** stores the workflow and its destinations. **Duplicate** gives you a separate copy. The list of input files belongs to the current run.
+3. Choose one or more files, or the top level of a folder. **Preview run** checks prerequisites and shows proposed filenames. Review each destination and choose **Run**. **Cancel** closes the preview without submitting the job.
+4. Follow progress and open saved results in **Queue**. Existing filenames get a numeric suffix. If another program adds a file after preview, use the actual saved path shown in the queue.
+
+**Fit within** shrinks without enlarging. **Resize** stretches to the specified dimensions. **Crop** fills the frame from the center. These operations produce PNG intermediates. Add **Convert image** last to set the final image format. **Rename copy** leaves original filenames alone. An **Export** ends a path with a file and **Skip** ends it without one.
+
+### Advanced workflows
+
+Choose **Advanced** to edit the same workflow on a canvas. Drag a node title to move it, or select a node and use **Shift+arrow** on the canvas. Drag the background or focus the canvas and use the arrow keys to pan. Choose an output and then an input to connect them. For keyboard editing, use **Node list → Select node**, choose an output port for conditions, then **Connect to → Connect**.
+
+An output can feed several branches. Each file follows its own paths. **Condition** tests the current result, including changes made by earlier steps. For example, a width check after **Fit within** sees the resized width. You can also test height, file size in bytes, duration in seconds or a comma-separated list of file extensions. Connect both outcomes to an export, another action or an explicit **Skip**. A missing measurement is reported as an error.
+
+**Steps** shows a read-only outline for workflows with branches or conditions. Choose **Copy path as new workflow** and review the excluded conditions and outputs before creating a linear copy. The original keeps all its branches.
+
+Video actions include trimming one range in seconds, converting video, extracting a still frame or audio, and generating a subtitle file. Audio conversion also works on an extracted track. Choose a time within the current clip for a frame. Captions require the optional local speech model. Review the transcript before publishing.
+
+A workflow with a file type condition and a **Skip** branch can select every top-level file in a mixed folder. Route unsupported extensions to **Skip** so they don’t block preview.
+
+### Start from a template
+
+Choose a **Workflow template** and select **Use template**. Choose a destination folder for each output. For a branched workflow, expand **Run settings** if needed and fill in the missing values. Use **Advanced** to edit individual branches. Save your copy to reuse it. You can always start again from the built-in template.
+
+| Template | What the copy does |
+| --- | --- |
+| Website Image Optimizer | Fits the photo within 1920 × 1920, strips supported metadata, makes a web-friendly filename and targets a 200 KB WebP. |
+| YouTube Publishing Kit | Produces an H.264/AAC MP4, a PNG thumbnail at the time you enter and an SRT subtitle file. Install the optional speech model first. |
+| Social Media Export Pack | Center-crops three copies at 1080 × 1080, 1080 × 1350 and 1080 × 1920. |
+| Podcast Audio Preparation | Creates a WAV master and a 128 kbps MP3. |
+| Client Branding Pack | Adds your kit’s logo to separate web and social images after sizing them. It creates a WebP and a square PNG. |
+| Privacy and Metadata Cleanup | Cleans JPEG, PNG and WebP photos and reports skipped files. Check retained fields in Queue. Metadata removal leaves visible image content intact. |
+
+### Watch Folders
+
+1. Save a workflow with a destination for each export. Keep the source and output folders separate from one another and from other watches. Choose real local folders without links or redirection.
+2. Open **Watch Folders**. Choose a **Source folder** and a **Saved workflow**. Enter comma-separated **File types** such as `jpg,jpeg,png`.
+3. Choose **Dry run** and check the settings and paths. Choose **Enable watch** to start watching while CipherLoom is open.
+
+Home shows the active and paused counts. Only new filenames at the top level are eligible. CipherLoom scans about once per second and waits for two matching checks of each readable file. A file removed between scans can go unseen. A temporary file renamed to a new final name counts once. Replacing a previously seen name leaves it skipped. Choose **Run manually** to process the replacement.
+
+When a group arrives with too little room in the queue, the watch pauses. Resume it and choose **Run manually** for any unsubmitted files listed in that session.
+
+**Pause** stops new arrivals. **Resume** starts from the files already there. Opening the app, enabling a watch or resuming it never starts a backlog. Check **Queue** separately for previously submitted work. Use **Disable** to remove the watch.
+
+A watch uses the workflow and brand settings you approved. Changing a preset, a workflow or a kit in the library leaves that copy alone. To update the watch, choose **Edit**, review a new **Dry run** and choose **Apply changes**. If the queue fills, a job fails, a folder becomes unavailable or a referenced asset changes, check the pause reason before resuming.
+
+### Quick Actions
+
+Press **Ctrl+K** on Windows or Linux, or **Cmd+K** on macOS. Type part of a name to search **Tools**, **Presets** and **Workflows** together. Use the arrow keys and **Enter** to choose a result.
+
+- A preset opens its tool. Load any required input and choose **Apply** beside the preset name. Review the controls before exporting.
+- A workflow opens in Workflow Builder. Choose inputs, check the destinations and choose **Preview run** before **Run**.
+
+On Windows, open search and choose **Global shortcut**. Enter **Ctrl+Alt** or **Ctrl+Shift** plus a letter from A to X, such as `Ctrl+Alt+K`, and choose **Enable**. Y and Z are reserved for undo and redo. The shortcut brings CipherLoom forward and opens search while the app is running. Choose **Update** to change it or **Disable** to release it. If a new binding conflicts with another app, the current shortcut stays active. In-app search works independently.
+
+Desktop verification for automation ran on Windows. macOS and Linux still need separate checks.
+
 ## Themes
 
 10 built-in themes with live switching
@@ -349,6 +434,7 @@ Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/C
 │   ├── workspace/           # Dashboard, catalog, search, tabs and file routing
 │   ├── __tests__/           # Test files
 │   ├── styles/              # CSS design system + themes
+│   ├── automation/          # Presets, kits, workflows, watches, queue and quick actions
 │   ├── App.tsx              # App shell, tabs, menu, dialogs
 │   ├── themes.ts            # Theme definitions
 │   ├── useSettings.ts       # Settings persistence hook
