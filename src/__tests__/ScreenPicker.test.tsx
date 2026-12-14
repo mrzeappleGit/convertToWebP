@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import App from "../App";
 import { sample, ScreenPicker } from "../components/ScreenPicker";
 import { invoke } from "../invoke";
-import { createColorTransfer } from "../workspace/colorTransfer";
+import { ColorTransfer, createColorTransfer } from "../workspace/colorTransfer";
 import { InputProvider } from "../workspace/InputProvider";
 import { SessionProvider, ToolProvider } from "../workspace/SessionProvider";
 
@@ -113,6 +113,26 @@ describe("ScreenPicker · Screen Color Picker", () => {
     await act(async () => finish([255, 0, 0]));
     expect(screen.queryByText("#FF0000")).toBeNull();
     expect(screen.queryByAltText("Sampling preview")).toBeNull();
+  });
+
+  it("cancels a sent color before the lazy Contrast pane registers", async () => {
+    files();
+    const channel = createColorTransfer();
+    const delivery = vi.spyOn(channel, "deliver");
+    render(<SessionProvider><InputProvider><ColorTransfer.Provider value={channel}>
+      <ToolProvider id="picker" active><ScreenPicker /></ToolProvider>
+    </ColorTransfer.Provider></InputProvider></SessionProvider>);
+    click("Open screenshot");
+    await screen.findByText("#000000");
+    await act(async () => click("Send to Contrast Checker"));
+    expect(delivery).toHaveBeenCalledOnce();
+    expect(button("Capture desktop")).toBeDisabled();
+    await act(async () => click("Cancel"));
+    const receive = vi.fn();
+    await act(async () => { channel.register(receive); });
+    expect(receive).not.toHaveBeenCalled();
+    expect(await delivery.mock.results[0].value).toBe(false);
+    expect(button("Capture desktop")).toBeEnabled();
   });
 
   it("drops stale or failed lazy handoffs before a receiver mounts", async () => {

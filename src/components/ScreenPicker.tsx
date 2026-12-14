@@ -44,7 +44,7 @@ const zoom = 12;
 
 export function ScreenPicker() {
   const active = useTool()?.active ?? true;
-  const offerColor = useOfferColor();
+  const { offerColor, cancelOffer } = useOfferColor();
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [generation, setGeneration] = useState(0);
   const [selection, setSelection] = useState<Selection>();
@@ -62,11 +62,12 @@ export function ScreenPicker() {
   useToolStatus(busy, false);
 
   const resetResult = useCallback(() => {
+    cancelOffer();
     revision.current++;
     setColor("");
     setError("");
     setFeedback("");
-  }, []);
+  }, [cancelOffer]);
 
   const cancel = useCallback(() => {
     resetResult();
