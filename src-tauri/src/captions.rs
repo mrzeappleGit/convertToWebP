@@ -6,9 +6,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
@@ -70,7 +70,74 @@ fn support(exe: &Path, flag: &str, required: &[&str]) -> bool {
         })
 }
 
-fn inspect(exe: &Path, path: &str, render: bool) -> Result<Source> {
+// Poll independently from pipe reads so cancellation also unblocks a silent decoder.
+fn wait_for_decoder(mut child: Child, task: Option<&Job>) -> bool {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if !task.is_some_and(Job::cancelled) => {
+                thread::sleep(Duration::from_millis(40))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+fn measure(cmd: &mut Command, task: Option<&Job>) -> Result<Option<f64>> {
+    if let Some(job) = task {
+        job.check()?;
+    }
+    let mut child = cmd
+        .args([
+            "-v",
+            "error",
+            "-nostats",
+            "-progress",
+            "pipe:1",
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-t",
+            "86401",
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(err)?;
+    let stdout = child.stdout.take().unwrap();
+    let mut duration = None;
+    let success = thread::scope(|scope| {
+        let monitor = scope.spawn(move || wait_for_decoder(child, task));
+        for line in BufReader::new(stdout)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            if let Some(time) = line.strip_prefix("out_time=") {
+                duration = parse_hms(time);
+            }
+        }
+        monitor.join().unwrap_or(false)
+    });
+    if let Some(job) = task {
+        job.check()?;
+    }
+    if !success {
+        return Err("Could not measure audio duration.".into());
+    }
+    Ok(duration)
+}
+
+fn inspect(exe: &Path, path: &str, render: bool, task: Option<&Job>) -> Result<Source> {
     if !Path::new(path).is_absolute() || !Path::new(path).is_file() {
         return Err("Choose an existing local file.".into());
     }
@@ -87,34 +154,7 @@ fn inspect(exe: &Path, path: &str, render: bool) -> Result<Source> {
     // Raw ADTS and some VBR files have only a bitrate estimate. Decode to
     // the null muxer to measure the tail without retaining an audio copy.
     let duration = if !video && text.contains("Estimating duration from bitrate") {
-        let measured = input(exe, path, 0)
-            .args([
-                "-v",
-                "error",
-                "-nostats",
-                "-progress",
-                "pipe:1",
-                "-map",
-                "0:a:0",
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-t",
-                "86401",
-                "-f",
-                "null",
-                "-",
-            ])
-            .output()
-            .map_err(err)?;
-        if !measured.status.success() {
-            return Err("Could not measure audio duration.".into());
-        }
-        String::from_utf8_lossy(&measured.stdout)
-            .lines()
-            .rev()
-            .find_map(|s| parse_hms(s.strip_prefix("out_time=")?))
+        measure(&mut input(exe, path, 0), task)?
     } else {
         text.lines()
             .find_map(|s| parse_hms(s.trim().strip_prefix("Duration:")?.split(',').next()?))
@@ -134,14 +174,14 @@ fn inspect(exe: &Path, path: &str, render: bool) -> Result<Source> {
 
 #[tauri::command]
 pub(crate) async fn caption_info(app: AppHandle, path: String) -> Result<Source> {
-    spawn_blocking(move || inspect(&find_ffmpeg(&app)?, &path, true))
+    spawn_blocking(move || inspect(&find_ffmpeg(&app)?, &path, true, None))
         .await
         .map_err(err)?
 }
 
 fn preview(exe: &Path, path: &str, start: u64, task: &Job) -> Result<Vec<u8>> {
     task.check()?;
-    let info = inspect(exe, path, false)?;
+    let info = inspect(exe, path, false, Some(task))?;
     if start >= info.ms() {
         return Err("Preview must start within the media.".into());
     }
@@ -230,7 +270,7 @@ fn recognize(
     model: &models::VerifiedModel,
 ) -> Result<Vec<Cue>> {
     task.check()?;
-    let source = inspect(exe, path, false)?;
+    let source = inspect(exe, path, false, Some(task))?;
     if language.is_some_and(|s| s.contains('\0') || whisper_rs::get_lang_id(s).is_none()) {
         return Err("Unsupported speech language.".into());
     }
@@ -275,17 +315,7 @@ fn recognize(
     // A single decoder keeps timestamps continuous across 30-second model windows.
     // Poll it independently so cancellation also interrupts a stalled read.
     let result = thread::scope(|scope| -> Result<Vec<Cue>> {
-        let monitor = scope.spawn(move || loop {
-            match child.try_wait() {
-                Ok(Some(status)) => return status.success(),
-                Ok(None) if !task.cancelled() => thread::sleep(Duration::from_millis(40)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return false;
-                }
-            }
-        });
+        let monitor = scope.spawn(move || wait_for_decoder(child, Some(task)));
         let cues = (|| {
             let mut cues = Vec::<Cue>::new();
             let mut offset = 0;
@@ -500,7 +530,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
             cs % 100
         )
     };
+    // ASS uses centiseconds. Round both sides identically at shared boundaries.
+    let ticks = |ms: u64| (ms + 5) / 10;
     for cue in cues {
+        let (start, end) = (ticks(cue.start), ticks(cue.end));
+        if start == end {
+            return Err(
+                "A cue becomes too short for MP4. Use at least 10 ms or export SRT or VTT.".into(),
+            );
+        }
         // Neutralize ASS escapes before inserting only our own hard line breaks.
         let text = lines(&cue.text)
             .into_iter()
@@ -513,8 +551,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
             .join("\\N");
         out.push_str(&format!(
             "Dialogue: 0,{},{},Default,,0,0,0,,{text}\n",
-            time(cue.start / 10),
-            time(cue.end.div_ceil(10))
+            time(start),
+            time(end)
         ));
     }
     Ok(out)
@@ -531,7 +569,7 @@ fn write(
 ) -> Result<String> {
     task.check()?;
     let video = format == "mp4";
-    let info = inspect(exe, source, video)?;
+    let info = inspect(exe, source, video, Some(task))?;
     validate(cues, info.ms())?;
     if !target.is_absolute()
         || !target
@@ -661,6 +699,30 @@ mod tests {
     }
 
     #[test]
+    fn captions_cancel_during_duration_measurement() {
+        let task = Job::test("captions-measure");
+        let mut cmd = media::ffmpeg_command(Path::new("ffmpeg"));
+        cmd.args(["-re", "-f", "lavfi", "-i", "anullsrc=d=5"]);
+        let start = std::time::Instant::now();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(250));
+                crate::jobs::cancel_job("captions-measure".into()).unwrap();
+            });
+            assert_eq!(measure(&mut cmd, Some(&task)).unwrap_err(), "Canceled");
+        });
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn captions_ass_rounds_shared_boundaries_together() {
+        let style = CaptionStyle::default();
+        let ass = ass_text(&[cue(0, 1255, "First"), cue(1255, 2000, "Second")], &style).unwrap();
+        assert_eq!(ass.matches("0:00:01.26").count(), 2);
+        assert!(ass_text(&[cue(1000, 1001, "Brief")], &style).is_err());
+    }
+
+    #[test]
     fn captions_cancel_and_reject_partial_pcm() {
         let task = Job::test("captions-cancel");
         crate::jobs::cancel_job("captions-cancel".into()).unwrap();
@@ -712,7 +774,7 @@ mod tests {
             .status
             .success());
         let aac = aac.to_str().unwrap();
-        let duration = inspect(exe, aac, false).unwrap().ms();
+        let duration = inspect(exe, aac, false, None).unwrap().ms();
         assert!(
             (7750..7900).contains(&duration),
             "Decoded AAC length {duration} ms"
