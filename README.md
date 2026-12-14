@@ -128,6 +128,20 @@ Choose a linear or centered radial gradient. Add up to eight color stops. Drag t
 
 Paste two HEX colors or use the pickers to preview sample text and compare the pair against WCAG AA and AAA for regular and large text. The app checks the full ratio before rounding it for display. Use **Copy results** to share the colors and checks.
 
+### JSON Formatter
+
+Open **Developer → JSON Formatter** and paste JSON or open a UTF-8 `.json` file. Choose two spaces, four spaces, tabs or **Minify**. The formatter changes whitespace and preserves the original key order, duplicate keys, number literals and string escapes. Fix the reported line and column before copying or saving invalid input.
+
+### Base64 Encoder
+
+Select **Encode** or **Decode**, then **Text** or **Image**. Choose **Convert** after entering your content. Text uses UTF-8. For images, copy raw Base64 or a data URL you can put in an HTML image source. Decoding an image lets you preview it and save the original bytes. Images are limited to 10 MiB. Switching modes keeps your drafts in the current tab.
+
+### QR Code Generator
+
+Enter text or a URL to generate a code locally. The app doesn't visit the URL. Choose colors, error correction and an export size up to 2,048 px. The preview shows the actual output size, adjusted to keep each square a whole number of pixels. Keep at least four squares of clear space around the code and test it with a scanner before printing.
+
+Choose **Save PNG** for a raster image or **Save SVG** for scalable artwork.
+
 ## Themes
 
 10 built-in themes with live switching
