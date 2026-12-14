@@ -52,7 +52,7 @@ export function InputProvider({ children }: PropsWithChildren) {
 
     return {
       open,
-      async local(id, source, expected) {
+      async local(id, source, expected, onInspectionFailure) {
         // Lock the native picker/inspection separately. Canceling a dialog
         // never asks to discard edits, and the guard won't block its own read.
         if (!claimTransfer(id)) return false;
@@ -60,6 +60,7 @@ export function InputProvider({ children }: PropsWithChildren) {
         try {
           input = await inspect(source, expected);
         } catch (e) {
+          onInspectionFailure?.();
           setError(String(e));
           return false;
         } finally {

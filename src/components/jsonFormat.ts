@@ -1,7 +1,18 @@
 type Frame = "object-start" | "key" | "colon" | "object-value" | "object-end"
   | "array-start" | "array-value" | "array-end";
 
-const maxIndentationCharacters = 1024 * 1024;
+const maxIndentationCharacters = 16 * 1024 * 1024;
+
+export function needsJsonWorker(input: string): boolean {
+  if (input.length >= 64 * 1024) return true;
+  // Opening delimiters give a cheap upper bound on nesting without parsing on the UI thread.
+  let openings = 0;
+  const delimiters = /[[{]/g;
+  while (delimiters.test(input)) {
+    if (++openings >= 128) return true;
+  }
+  return false;
+}
 
 export function formatJson(input: string, indent: string): string {
   const whitespace = /[ \t\r\n]*/y;
@@ -148,12 +159,15 @@ export function formatJson(input: string, indent: string): string {
   }
 }
 
-export type JsonFormatResult = { output: string } | { error: string };
+export type JsonFormatResult = { output: string } | { error: string; syntaxError?: boolean };
 
 export function checkJson(input: string, indent: string): JsonFormatResult {
   try {
     return { output: formatJson(input, indent) };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return {
+      error: error instanceof Error ? error.message : String(error),
+      syntaxError: error instanceof SyntaxError,
+    };
   }
 }

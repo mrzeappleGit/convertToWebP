@@ -3,10 +3,9 @@ import { invoke } from "../invoke";
 import { useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
-import { checkJson, type JsonFormatResult } from "./jsonFormat";
+import { checkJson, needsJsonWorker, type JsonFormatResult } from "./jsonFormat";
 import { copyText, pickFile, savePath, ToolPanel } from "./ToolPanel";
 
-const workerThreshold = 64 * 1024;
 type Draft = { input: string; indent: string; revision: number };
 
 export function Json() {
@@ -20,7 +19,7 @@ export function Json() {
   const [pending, track] = usePending();
   const revision = useRef(0);
   const validationId = useId();
-  const large = draft.input.length >= workerThreshold;
+  const large = useMemo(() => needsJsonWorker(draft.input), [draft.input]);
   const smallResult = useMemo(
     () => !large && draft.input ? checkJson(draft.input, draft.indent) : undefined,
     [draft, large],
@@ -28,6 +27,7 @@ export function Json() {
   const result = large && workerResult?.draft === draft ? workerResult.result : smallResult;
   const output = result && "output" in result ? result.output : undefined;
   const invalid = result && "error" in result ? result.error : undefined;
+  const syntaxError = result && "error" in result && result.syntaxError;
   const busy = pending || (large && !result);
   useToolStatus(busy, draft.revision !== cleanRevision);
 
@@ -118,7 +118,7 @@ export function Json() {
       <section className="tool-section">
         <div className="tool-row">
           <button className="wwk-btn" disabled={busy}
-            onClick={() => void select(() => pickFile("Open JSON", "JSON", ["json"]), "file")}>
+            onClick={() => void select(() => pickFile("Open JSON", "JSON", ["json"]), "file", resetActions)}>
             Open JSON
           </button>
           {source && <span className="tool-note" title={source}>{source.split(/[\\/]/).pop()}</span>}
@@ -137,7 +137,7 @@ export function Json() {
           <label>
             JSON input
             <textarea className="wwk-input mono" style={{ display: "block", width: "100%", resize: "vertical" }}
-              rows={8} value={draft.input} spellCheck={false} aria-invalid={!!invalid}
+              rows={8} value={draft.input} spellCheck={false} aria-invalid={!!syntaxError}
               aria-describedby={invalid ? validationId : undefined}
               onChange={event => update(event.target.value, draft.indent)} />
           </label>

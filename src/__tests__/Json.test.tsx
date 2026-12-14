@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App from "../App";
-import { formatJson } from "../components/jsonFormat";
+import { checkJson, formatJson } from "../components/jsonFormat";
 import { invoke } from "../invoke";
 
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
@@ -64,8 +64,13 @@ it("keeps malformed and unfinished JSON editable with a live location and disabl
 });
 
 it("bounds indentation growth for deeply nested drafts and still allows minification", () => {
-  const input = "[".repeat(1200) + "0" + "]".repeat(1200);
-  expect(() => formatJson(input, "  ")).toThrow(/choose minify/i);
+  const nested = "[".repeat(1200) + "0" + "]".repeat(1200);
+  expect(formatJson(nested, "    ").replace(/\s/g, "")).toBe(nested);
+  const input = "[".repeat(2400) + "0" + "]".repeat(2400);
+  expect(checkJson(input, "    ")).toEqual({
+    error: "This draft needs too much indentation. Choose Minify to format it.",
+    syntaxError: false,
+  });
   expect(formatJson(input, "")).toBe(input);
 });
 
@@ -98,13 +103,14 @@ it("keeps edits guarded after a canceled save", async () => {
   expect(input).toHaveValue('{"draft":1}');
 });
 
-it("exposes the actual export path and clears it when a replacement read fails", async () => {
+it.each(["inspect_input", "read_json"])("preserves saves on picker cancel and clears them when %s fails", async failedCommand => {
   const input = await openFormatter();
   edit('{"draft":1}');
+  let cancel = true;
   vi.mocked(invoke).mockImplementation(async cmd => {
-    if (cmd === "read_json") throw Error("File is not UTF-8");
+    if (cmd === failedCommand) throw Error("Could not read file");
     return ({
-      pick_file: path,
+      pick_file: cancel ? null : path,
       inspect_input: { path, kind: "file", hasImages: false },
       save_file_dialog: "out/formatted.json",
       save_text: "out/formatted (2).json",
@@ -115,8 +121,11 @@ it("exposes the actual export path and clears it when a replacement read fails",
   expect(invoke).toHaveBeenCalledWith("save_text", {
     path: "out/formatted.json", content: '{\n  "draft": 1\n}',
   });
+  await act(async () => { click("Open JSON"); });
+  expect(screen.getByRole("button", { name: "Send to" })).toBeVisible();
+  cancel = false;
   click("Open JSON");
-  expect(await screen.findByRole("alert")).toHaveTextContent("File is not UTF-8");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not read file");
   expect(input).toHaveValue('{"draft":1}');
   expect(output()).toHaveValue('{\n  "draft": 1\n}');
   expect(screen.queryByRole("button", { name: "Send to" })).toBeNull();
@@ -149,7 +158,7 @@ it("discards superseded worker responses and reports a worker failure", async ()
   vi.stubGlobal("Worker", FakeWorker);
   const input = await openFormatter();
   const first = '"' + "a".repeat(64 * 1024) + '"';
-  const second = first.replace("a", "b");
+  const second = "[".repeat(1200) + "0" + "]".repeat(1200);
   edit(first);
   expect(workers[0].postMessage).toHaveBeenCalledWith({ input: first, indent: "  " });
   edit(second);
@@ -160,5 +169,6 @@ it("discards superseded worker responses and reports a worker failure", async ()
   act(() => workers[1].onerror?.());
   expect(screen.getByRole("alert")).toHaveTextContent("Could not format this JSON draft");
   expect(input).toHaveValue(second);
+  expect(input).toHaveAttribute("aria-invalid", "false");
   expect(screen.getByRole("button", { name: "Save JSON" })).toBeDisabled();
 });

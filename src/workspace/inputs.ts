@@ -9,7 +9,7 @@ type LocalSource = string | (() => Promise<string | null>);
 type OpenInput = (id: ToolId, input: Input) => Promise<boolean>;
 export type Registration = {
   open: OpenInput;
-  local: (id: ToolId, source: LocalSource, expected?: Input["kind"]) => Promise<boolean>;
+  local: (id: ToolId, source: LocalSource, expected?: Input["kind"], onInspectionFailure?: () => void) => Promise<boolean>;
   register: (id: ToolId, load: Loader) => () => void;
   failed: (id: ToolId, error: unknown) => () => void;
 };
@@ -43,11 +43,20 @@ export function useInputLoader(load: Loader) {
     if (id && api) return api.register(id, input => current.current(input));
   }, [id, api]);
 
-  return useCallback(async (source: LocalSource, expected?: Input["kind"]): Promise<boolean> => {
-    if (api && id) return api.local(id, source, expected);
+  return useCallback(async (
+    source: LocalSource, expected?: Input["kind"], onInspectionFailure?: () => void,
+  ): Promise<boolean> => {
+    if (api && id) return api.local(id, source, expected, onInspectionFailure);
     // Standalone tools have no workspace or history.
+    let input: Input | null;
     try {
-      const input = await inspect(source, expected);
+      input = await inspect(source, expected);
+    } catch (e) {
+      onInspectionFailure?.();
+      console.error(e);
+      return false;
+    }
+    try {
       if (!input) return false;
       await current.current(input);
       return true;
