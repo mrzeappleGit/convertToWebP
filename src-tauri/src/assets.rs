@@ -1,4 +1,4 @@
-use base64::Engine;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{
     codecs::{
         gif::GifDecoder,
@@ -13,7 +13,7 @@ use std::{
     cmp::Reverse,
     collections::BTreeMap,
     fs,
-    io::{BufReader, Cursor, Write},
+    io::{BufRead, BufReader, Cursor, Read, Seek, Write},
     path::Path,
 };
 type Failure = Box<dyn std::error::Error>;
@@ -32,6 +32,10 @@ fn first(mut frames: image::Frames<'_>) -> Result<RgbaImage, Failure> {
 
 fn read_art(path: &Path) -> Result<(RgbaImage, bool), Failure> {
     let reader = ImageReader::new(BufReader::new(fs::File::open(path)?)).with_guessed_format()?;
+    decode_art(reader)
+}
+
+fn decode_art(reader: ImageReader<impl BufRead + Seek>) -> Result<(RgbaImage, bool), Failure> {
     match reader.format() {
         Some(ImageFormat::Gif) => {
             let mut frames = GifDecoder::new(reader.into_inner())?.into_frames();
@@ -89,7 +93,11 @@ fn unpremultiply(art: &mut RgbaImage) {
 }
 
 fn inspect(path: &Path) -> Result<Art, Failure> {
-    let (mut art, animated) = read_art(path)?;
+    let (art, animated) = read_art(path)?;
+    preview_art(art, animated)
+}
+
+fn preview_art(mut art: RgbaImage, animated: bool) -> Result<Art, Failure> {
     let (width, height) = art.dimensions();
     let mut png = Cursor::new(Vec::new());
     if width.max(height) > 512 {
@@ -100,13 +108,158 @@ fn inspect(path: &Path) -> Result<Art, Failure> {
         unpremultiply(&mut art);
     }
     art.write_to(&mut png, ImageFormat::Png)?;
-    let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    let data = STANDARD.encode(png.into_inner());
     Ok(Art {
         width,
         height,
         preview: format!("data:image/png;base64,{data}"),
         animated,
     })
+}
+
+const RASTER_LIMIT: u64 = 10 * 1024 * 1024;
+const RASTER_SIZE_ERROR: &str = "Images must be 10 MiB or smaller.";
+
+#[derive(Serialize)]
+pub struct Raster {
+    mime: &'static str,
+    extension: &'static str,
+    encoded: String,
+    preview: String,
+}
+
+fn raster_type(format: Option<ImageFormat>) -> Result<(&'static str, &'static str), Failure> {
+    match format {
+        Some(ImageFormat::Png) => Ok(("image/png", "png")),
+        Some(ImageFormat::Jpeg) => Ok(("image/jpeg", "jpg")),
+        Some(ImageFormat::WebP) => Ok(("image/webp", "webp")),
+        Some(ImageFormat::Bmp) => Ok(("image/bmp", "bmp")),
+        Some(ImageFormat::Tiff) => Ok(("image/tiff", "tiff")),
+        Some(ImageFormat::Gif) => Ok(("image/gif", "gif")),
+        _ => Err("Choose a PNG, JPEG, WebP, BMP, TIFF or GIF image.".into()),
+    }
+}
+
+fn read_raster_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
+    let file = fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err("Choose a single image file.".into());
+    }
+    if metadata.len() > RASTER_LIMIT {
+        return Err(RASTER_SIZE_ERROR.into());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(RASTER_LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > RASTER_LIMIT {
+        return Err(RASTER_SIZE_ERROR.into());
+    }
+    Ok(bytes)
+}
+
+fn raster_bytes(data: &str) -> Result<(Vec<u8>, Option<&str>), Failure> {
+    let data = data.trim();
+    let (payload, expected) = if let Some(url) = data.strip_prefix("data:") {
+        let (mime, payload) = url
+            .split_once(',')
+            .and_then(|(header, payload)| Some((header.strip_suffix(";base64")?, payload)))
+            .ok_or("Expected a Base64 image data URL.")?;
+        (payload, Some(mime))
+    } else {
+        (data, None)
+    };
+    // Bound the compacted payload before allocating a decode buffer.
+    let max_len = (RASTER_LIMIT as usize).div_ceil(3) * 4;
+    let mut compact = Vec::new();
+    for byte in payload.bytes().filter(|byte| !byte.is_ascii_whitespace()) {
+        if compact.len() == max_len {
+            return Err(RASTER_SIZE_ERROR.into());
+        }
+        compact.push(byte);
+    }
+    let padding = compact
+        .iter()
+        .rev()
+        .take(2)
+        .take_while(|&&b| b == b'=')
+        .count();
+    if (compact.len() / 4 * 3).saturating_sub(padding) > RASTER_LIMIT as usize {
+        return Err(RASTER_SIZE_ERROR.into());
+    }
+    let bytes = STANDARD.decode(compact).map_err(|_| "Invalid Base64.")?;
+    Ok((bytes, expected))
+}
+
+fn validate_raster<'a>(
+    bytes: &'a [u8],
+    expected: Option<&str>,
+) -> Result<(ImageReader<Cursor<&'a [u8]>>, &'static str, &'static str), Failure> {
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let (mime, extension) = raster_type(reader.format())?;
+    if expected.is_some_and(|expected| !expected.eq_ignore_ascii_case(mime)) {
+        return Err("The data URL MIME type does not match the image bytes.".into());
+    }
+    Ok((reader, mime, extension))
+}
+
+fn raster_preview(bytes: &[u8], expected: Option<&str>) -> Result<Raster, Failure> {
+    let (reader, mime, extension) = validate_raster(bytes, expected)?;
+    let (art, animated) = decode_art(reader)?;
+    Ok(Raster {
+        mime,
+        extension,
+        encoded: STANDARD.encode(bytes),
+        preview: preview_art(art, animated)?.preview,
+    })
+}
+
+fn encode_raster_file(path: &Path) -> Result<Raster, Failure> {
+    raster_preview(&read_raster_bytes(path)?, None)
+}
+
+fn decode_raster_data(data: &str) -> Result<Raster, Failure> {
+    let (bytes, expected) = raster_bytes(data)?;
+    raster_preview(&bytes, expected)
+}
+
+fn write_raster(data: &str, path: &Path) -> Result<String, Failure> {
+    let (bytes, expected) = raster_bytes(data)?;
+    let (reader, _, canonical_extension) = validate_raster(&bytes, expected)?;
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    if extension.and_then(ImageFormat::from_extension) != reader.format() {
+        return Err(format!("Use a .{canonical_extension} filename for this image.").into());
+    }
+    decode_art(reader)?;
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Choose a destination.")?)?;
+    file.write_all(&bytes)?;
+    Ok(crate::exports::publish(file, path)?)
+}
+
+#[tauri::command]
+pub async fn encode_raster(path: String) -> Result<Raster, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        encode_raster_file(Path::new(&path)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn decode_raster(data: String) -> Result<Raster, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        decode_raster_data(&data).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn save_raster(data: String, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        write_raster(&data, Path::new(&path)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -386,6 +539,52 @@ pub async fn export_icons(
 mod tests {
     use super::*;
     use image::{codecs::gif::GifEncoder, Frame};
+
+    #[test]
+    fn raster_round_trip_checks_mime_and_saves_exact_source_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source.png");
+        RgbaImage::new(800, 40).save(&source).unwrap();
+        let bytes = fs::read(&source).unwrap();
+        let encoded = encode_raster_file(&source).unwrap();
+        assert_eq!(encoded.mime, "image/png");
+        let data = format!("data:image/png;base64,{}", encoded.encoded);
+        assert!(decode_raster_data(&data.replace("image/png", "image/jpeg")).is_err());
+        assert!(decode_raster_data("data:image/svg+xml;base64,PHN2Zz4=").is_err());
+        assert!(decode_raster_data("not+an!image").is_err());
+        let decoded = decode_raster_data(&data).unwrap();
+        let preview = STANDARD
+            .decode(decoded.preview.split_once(',').unwrap().1)
+            .unwrap();
+        let preview = image::load_from_memory(&preview).unwrap();
+        assert_eq!((preview.width(), preview.height()), (512, 26));
+        assert_eq!(decoded.encoded, encoded.encoded);
+        let target = tmp.path().join("decoded.png");
+        fs::write(&target, b"keep").unwrap();
+        let actual = write_raster(&data, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        assert_eq!(fs::read(actual).unwrap(), bytes);
+        assert!(write_raster(&data, &target.with_extension("jpg")).is_err());
+    }
+
+    #[test]
+    fn raster_rejects_ten_mib_plus_one_before_decoding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("large.png");
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(RASTER_LIMIT + 1)
+            .unwrap();
+        assert_eq!(
+            encode_raster_file(&path).err().unwrap().to_string(),
+            RASTER_SIZE_ERROR
+        );
+        let data = STANDARD.encode(vec![0; (RASTER_LIMIT + 1) as usize]);
+        assert_eq!(
+            decode_raster_data(&data).err().unwrap().to_string(),
+            RASTER_SIZE_ERROR
+        );
+    }
 
     #[test]
     fn palette_weights_opacity_and_orders_colors_stably() {

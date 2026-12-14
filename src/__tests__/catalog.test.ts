@@ -17,13 +17,14 @@ describe("tool catalog", () => {
       ["pdf", "PDF to Image", "Files & PDFs"],
       ["text", "Text Formatter", "Text"],
       ["json", "JSON Formatter", "Developer"],
+      ["base64", "Base64 Encoder", "Developer"],
     ]);
   });
 });
 
 describe("compatible", () => {
   it.each([
-    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["converter", "crop", "favicon", "palette", "renamer", "svg"] },
+    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "converter", "crop", "favicon", "palette", "renamer", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
     { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["renamer", "vcompress", "video"] },
     { extensions: ["PDF"], ids: ["pdf", "renamer"] },
@@ -49,7 +50,7 @@ describe("compatible", () => {
 
   it("excludes the sender", () => {
     expect(compatible({ path: "A.PNG", kind: "file", hasImages: false }, "crop").map(t => t.id).sort())
-      .toEqual(["converter", "favicon", "palette", "renamer", "svg"]);
+      .toEqual(["base64", "converter", "favicon", "palette", "renamer", "svg"]);
   });
 });
 
@@ -64,6 +65,7 @@ describe("searchTools", () => {
     expect(searchTools("radial color stops", []).map(t => t.id)).toEqual(["gradient"]);
     expect(searchTools("a11y wcag", []).map(t => t.id)).toEqual(["contrast"]);
     expect(searchTools("developer pretty print", []).map(t => t.id)).toEqual(["json"]);
+    expect(searchTools("developer data URL", []).map(t => t.id)).toEqual(["base64"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
   });
 
@@ -73,7 +75,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "palette", "contrast", "gradient", "favicon", "renamer", "converter", "svg", "json", "pdf", "vcompress", "video"]);
+      .toEqual(["text", "crop", "base64", "palette", "contrast", "gradient", "favicon", "renamer", "converter", "svg", "json", "pdf", "vcompress", "video"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

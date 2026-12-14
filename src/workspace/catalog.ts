@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -115,6 +115,13 @@ export const tools: Tool[] = [
     keywords: ["pretty print", "beautify", "lint", "indent", "syntax", "compact"],
     accepts: ["json"],
     load: () => import("../components/Json").then(m => ({ default: m.Json })),
+  },
+  {
+    id: "base64", name: "Base64 Encoder", category: "Developer", icon: "64",
+    purpose: "Encode and decode UTF-8 text and raster images.",
+    keywords: ["base 64", "data URL", "binary", "decode", "base64 decoder"],
+    accepts: images,
+    load: () => import("../components/Base64").then(m => ({ default: m.Base64 })),
   },
 ];
 
