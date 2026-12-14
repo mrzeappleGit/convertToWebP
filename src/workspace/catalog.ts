@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "renamer" | "pdf" | "text";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text";
 
 export interface Tool {
@@ -73,6 +73,20 @@ export const tools: Tool[] = [
     keywords: ["swatch", "hex", "rgb", "colour", "custom properties"],
     accepts: images,
     load: () => import("../components/Palette").then(m => ({ default: m.Palette })),
+  },
+  {
+    id: "gradient", name: "CSS Gradient Generator", category: "Design", icon: "◒",
+    purpose: "Design linear or radial backgrounds and copy the CSS.",
+    keywords: ["color stops", "colour stops", "opacity", "angle", "blend"],
+    accepts: [],
+    load: () => import("../components/Gradient").then(m => ({ default: m.Gradient })),
+  },
+  {
+    id: "contrast", name: "Contrast Checker", category: "Design", icon: "◐",
+    purpose: "Check a text and background color pair against WCAG contrast thresholds.",
+    keywords: ["accessibility", "a11y", "readability", "color ratio", "colour ratio", "hex", "AA", "AAA"],
+    accepts: [],
+    load: () => import("../components/Contrast").then(m => ({ default: m.Contrast })),
   },
   {
     id: "renamer", name: "File Renamer", category: "Files & PDFs", icon: "✏",

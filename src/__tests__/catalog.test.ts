@@ -11,6 +11,8 @@ describe("tool catalog", () => {
       ["vcompress", "Video Compressor", "Video"],
       ["svg", "Image Mapping", "Design"],
       ["palette", "Color Palette Extractor", "Design"],
+      ["gradient", "CSS Gradient Generator", "Design"],
+      ["contrast", "Contrast Checker", "Design"],
       ["renamer", "File Renamer", "Files & PDFs"],
       ["pdf", "PDF to Image", "Files & PDFs"],
       ["text", "Text Formatter", "Text"],
@@ -24,7 +26,7 @@ describe("compatible", () => {
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
     { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["renamer", "vcompress", "video"] },
     { extensions: ["PDF"], ids: ["pdf", "renamer"] },
-    { extensions: ["txt", "svg", "zip"], ids: ["renamer"] },
+    { extensions: ["txt", "svg", "zip", "css", "hex"], ids: ["renamer"] },
   ])("routes $extensions by final extension", ({ extensions, ids }) => {
     for (const ext of extensions) {
       const path = `C:\\Files\\asset.v1.${ext}`;
@@ -57,6 +59,8 @@ describe("searchTools", () => {
   it("matches task synonyms", () => {
     expect(searchTools("website ico", [])[0].id).toBe("favicon");
     expect(searchTools("swatch hex", []).map(t => t.id)).toEqual(["palette"]);
+    expect(searchTools("radial color stops", []).map(t => t.id)).toEqual(["gradient"]);
+    expect(searchTools("a11y wcag", []).map(t => t.id)).toEqual(["contrast"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
   });
 
@@ -66,7 +70,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "palette", "favicon", "renamer", "converter", "svg", "pdf", "vcompress", "video"]);
+      .toEqual(["text", "crop", "palette", "contrast", "gradient", "favicon", "renamer", "converter", "svg", "pdf", "vcompress", "video"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {
