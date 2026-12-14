@@ -20,6 +20,34 @@ Grab the latest release from [Releases](https://github.com/mrzeappleGit/convertT
 
 macOS builds bundle FFmpeg. The portable Windows exe looks for `ffmpeg.exe` next to the executable or on your `PATH`. Linux packages declare `ffmpeg` as a system dependency.
 
+## Getting around
+
+CipherLoom starts on **Home** with up to four favorites and your three most recent inputs. Browse **All tools** or a category in the sidebar. In a narrow window, use **Open navigation** beside Home. Select the star on a tool to add it to **Favorites** or remove it.
+
+Open **Find a tool** with **Ctrl+K** on Windows and Linux or **Cmd+K** on macOS. Try `resize webp` or `shrink mp4`. Use **↑** and **↓** to highlight a result, **Enter** to open it, and **Esc** to dismiss search.
+
+Each tool opens in one tab. Selecting it again returns to your work. With a tab focused, **←** and **→** switch tools. You can visit Home while a video converts and return to its tab to check progress.
+
+CipherLoom keeps busy tools open and asks before discarding unsaved crops, drawings or text. Save or copy your work before quitting. Unsaved edits disappear when you quit.
+
+### Open a file or folder
+
+Drop **one file or folder at a time** onto Home or an open tool, or select **Browse** on Home and choose **File** or **Folder**. Pick a compatible tool from the list. For batch jobs, open a folder in **Image Converter** or **File Renamer**. Image Converter looks for images at the top level of the folder.
+
+### Send a saved result to another tool
+
+1. Open a PNG in **Image Crop**, adjust the crop and select **Save Cropped**.
+2. Select **Send to** and choose **Image Converter**. The saved crop loads as the source and the crop tab stays open.
+3. Choose a destination folder, select **WebP**, check the quality and select **Run**. Sending a file never starts the next job automatically.
+
+You can also send a page saved by **PDF to Image** to **Image Crop**, or a video saved by **Video Converter** to **Video Compressor**. After a batch conversion, choose one saved image by name before selecting **Send to**.
+
+### Manage recent files
+
+Select a recent entry to reload the file or folder from disk in the last tool you used for it. **Recent** keeps up to 20 distinct paths locally, along with the tool and time. History excludes file contents, thumbnails and pasted text.
+
+Use the **×** beside an entry to remove it. On **Recent**, select **Clear recent files** to empty the list or uncheck **Remember recent files** to clear it and stop recording new entries. These controls leave your files and each tool's saved path settings intact.
+
 ## Tools
 
 ### Image Converter
@@ -186,6 +214,7 @@ Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/C
 ```
 ├── src/                     # React frontend
 │   ├── components/          # Tool components
+│   ├── workspace/           # Dashboard, catalog, search, tabs and file routing
 │   ├── __tests__/           # Test files
 │   ├── styles/              # CSS design system + themes
 │   ├── App.tsx              # App shell, tabs, menu, dialogs
