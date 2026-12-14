@@ -511,6 +511,29 @@ pub async fn extract_audio(
 mod tests {
     use super::*;
 
+    fn integration_ffmpeg() -> Option<&'static Path> {
+        let bundled = if cfg!(windows) {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../resources/ffmpeg.exe")
+        } else {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../resources/ffmpeg")
+        };
+        for exe in [Path::new("ffmpeg"), Path::new(bundled)] {
+            if ffmpeg_command(exe)
+                .arg("-version")
+                .output()
+                .is_ok_and(|result| result.status.success())
+            {
+                eprintln!("Running integration test with {}", exe.display());
+                return Some(exe);
+            }
+        }
+        // Successful tests hide captured stderr, so CI must fail on missing coverage.
+        let message = "FFmpeg integration tests require ffmpeg on PATH or in resources/.";
+        assert!(std::env::var_os("CI").is_none(), "{message}");
+        eprintln!("Skipping test. {message}");
+        None
+    }
+
     #[test]
     fn gif_limits() {
         assert!(validate_range(3.0, 2.0, 5.0).is_err());
@@ -554,11 +577,9 @@ mod tests {
     #[test]
     fn gif_holds_last_video_frame_when_audio_continues() {
         use image::AnimationDecoder;
-        let exe = Path::new("ffmpeg");
-        if ffmpeg_command(exe).arg("-version").output().is_err() {
-            eprintln!("Skipping FFmpeg integration test. Install ffmpeg on PATH.");
+        let Some(exe) = integration_ffmpeg() else {
             return;
-        }
+        };
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("mismatch.mp4");
         let path = input.to_str().unwrap();
@@ -599,11 +620,9 @@ mod tests {
     #[test]
     fn looping_gifs_and_full_first_audio_track() {
         use image::AnimationDecoder;
-        let exe = Path::new("ffmpeg");
-        if ffmpeg_command(exe).arg("-version").output().is_err() {
-            eprintln!("Skipping FFmpeg integration test. Install ffmpeg on PATH.");
+        let Some(exe) = integration_ffmpeg() else {
             return;
-        }
+        };
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("portrait.mp4");
         let path = input.to_str().unwrap();
@@ -737,11 +756,9 @@ mod tests {
 
     #[test]
     fn portrait_frames_and_bounded_preview_at_end_of_low_fps_clip() {
-        let exe = Path::new("ffmpeg");
-        if ffmpeg_command(exe).arg("-version").output().is_err() {
-            eprintln!("Skipping FFmpeg integration test. Install ffmpeg on PATH.");
+        let Some(exe) = integration_ffmpeg() else {
             return;
-        }
+        };
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("portrait.mkv");
         let path = input.to_str().unwrap();

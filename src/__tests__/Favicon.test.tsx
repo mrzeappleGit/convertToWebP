@@ -10,13 +10,20 @@ vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("keeps a working logo on failure, exports only on request and clears stale handoffs", async () => {
+it.each([
+  ["bad.png", /invalid PNG/i],
+  ["missing.png", /file disappeared/i],
+  ["video.mp4", /cannot open video.mp4/i],
+] as const)("keeps the logo but clears stale handoffs after selecting %s", async (replacement, error) => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
-  const picks = ["logo.gif", "out", null, "bad.png", "out"];
-  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+  const picks = ["logo.gif", "out", null, null, replacement, "out"];
+  vi.mocked(invoke).mockClear().mockImplementation(async (cmd, args) => {
     if (cmd === "pick_file" || cmd === "pick_folder") return picks.shift();
-    if (cmd === "inspect_input") return { path: args?.path, kind: "file", hasImages: false };
+    if (cmd === "inspect_input") {
+      if (args?.path === "missing.png") throw Error("file disappeared");
+      return { path: args?.path, kind: "file", hasImages: false };
+    }
     if (cmd === "inspect_art") {
       if (args?.path === "bad.png") throw Error("invalid PNG");
       return { preview: "data:image/png;base64,AQID", width: 64, height: 32, animated: true };
@@ -43,7 +50,10 @@ it("keeps a working logo on failure, exports only on request and clears stale ha
   await waitFor(() => expect(screen.getByRole("button", { name: "Export icons" })).toBeEnabled());
   expect(screen.getByText("Send to")).toBeTruthy();
   click("Open image");
-  expect(await screen.findByText(/invalid PNG/i)).toBeTruthy();
+  await waitFor(() => expect(picks).toHaveLength(2));
+  expect(screen.getByText("Send to")).toBeTruthy();
+  click("Open image");
+  expect(await screen.findByText(error)).toBeTruthy();
   expect(screen.getByText(/logo.gif/)).toBeTruthy();
   expect(screen.getByLabelText("Center crop")).toBeChecked();
   expect(screen.queryByText("Send to")).toBeNull();

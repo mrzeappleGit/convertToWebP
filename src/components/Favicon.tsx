@@ -78,7 +78,7 @@ export function Favicon() {
           <h2>Source image</h2>
           <div className="tool-row">
             <button className="wwk-btn" disabled={busy}
-              onClick={() => void select(() => pickFile("Open a logo", "Images", images), "file")}>Open image</button>
+              onClick={() => void select(() => pickFile("Open a logo", "Images", images), "file", resetOutput)}>Open image</button>
             <span className="tool-note">{art ? art.width + " × " + art.height + " px" : "PNG, JPEG, WebP, BMP, TIFF or GIF"}</span>
           </div>
           {art && <p className="mono">{art.path}</p>}

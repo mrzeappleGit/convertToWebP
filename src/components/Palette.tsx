@@ -44,16 +44,6 @@ export function Palette() {
     setArt({ ...info, path });
   });
 
-  async function browse() {
-    let selected = false;
-    const loaded = await select(async () => {
-      const path = await pickFile("Open an image", "Images", images);
-      selected = !!path;
-      return path;
-    }, "file");
-    if (selected && !loaded) clearActions();
-  }
-
   async function extract() {
     if (!art) return;
     clearPalette();
@@ -101,7 +91,8 @@ export function Palette() {
       description="Extract dominant colors from an image and export them as CSS variables.">
       <section className="tool-section">
         <div className="tool-row">
-          <button className="wwk-btn" disabled={busy} onClick={browse}>Open image</button>
+          <button className="wwk-btn" disabled={busy}
+            onClick={() => void select(() => pickFile("Open an image", "Images", images), "file", clearActions)}>Open image</button>
           {art
             ? <span className="tool-note" title={art.path}>{art.path.split(/[\\/]/).pop()} · {art.width} × {art.height} px</span>
             : <span className="tool-note">PNG, JPEG, WebP, BMP, TIFF or GIF</span>}

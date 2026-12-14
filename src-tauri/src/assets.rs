@@ -6,7 +6,7 @@ use image::{
         png::PngDecoder,
         webp::WebPDecoder,
     },
-    imageops, AnimationDecoder, ImageFormat, ImageReader, Rgba, RgbaImage,
+    imageops, AnimationDecoder, ImageDecoder, ImageFormat, ImageReader, Limits, Rgba, RgbaImage,
 };
 use serde::Serialize;
 use std::{
@@ -45,6 +45,32 @@ fn read_art(path: &Path) -> Result<(RgbaImage, bool), Failure> {
     decode_art(reader, false)
 }
 
+const DIMENSION_ERROR: &str =
+    "Choose an image up to 16,384 px per side and 32,000,000 pixels total.";
+
+fn art_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits
+}
+
+// Some codecs ignore the allocation budget. Bound the canvas independently
+// before requesting animation frames, native pixels or an RGBA conversion.
+fn bounded<D: ImageDecoder>(mut decoder: D) -> Result<D, Failure> {
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    let mut limits = art_limits();
+    if limits.check_dimensions(width, height).is_err() || pixels > 32_000_000 {
+        return Err(format!("Image is {width} × {height}. {DIMENSION_ERROR}").into());
+    }
+    // Match ImageReader's reservation of native output within its 512 MiB
+    // budget, allowing for RGBA8 even when the source has fewer channels.
+    limits.reserve(decoder.total_bytes().max(pixels * 4))?;
+    decoder.set_limits(limits)?;
+    Ok(decoder)
+}
+
 fn decode_art(
     reader: ImageReader<impl BufRead + Seek>,
     validate_animation: bool,
@@ -58,7 +84,7 @@ fn decode_art(
     };
     match reader.format() {
         Some(ImageFormat::Gif) => {
-            let mut frames = GifDecoder::new(reader.into_inner())?.into_frames();
+            let mut frames = bounded(GifDecoder::new(reader.into_inner())?)?.into_frames();
             if validate_animation {
                 return validate_frames(frames);
             }
@@ -66,7 +92,7 @@ fn decode_art(
             Ok((art, frames.next().is_some()))
         }
         Some(ImageFormat::WebP) => {
-            let decoder = WebPDecoder::new(reader.into_inner())?;
+            let decoder = bounded(WebPDecoder::new(reader.into_inner())?)?;
             if decoder.has_animation() {
                 return animated_frame(decoder.into_frames());
             }
@@ -76,7 +102,11 @@ fn decode_art(
             ))
         }
         Some(ImageFormat::Png) => {
-            let decoder = PngDecoder::new(reader.into_inner())?;
+            // PNG checks dimensions while parsing the header, before set_limits.
+            let decoder = match PngDecoder::with_limits(reader.into_inner(), art_limits()) {
+                Err(image::ImageError::Limits(_)) => return Err(DIMENSION_ERROR.into()),
+                result => bounded(result?)?,
+            };
             if decoder.is_apng()? {
                 return animated_frame(decoder.apng()?.into_frames());
             }
@@ -86,7 +116,11 @@ fn decode_art(
             ))
         }
         Some(ImageFormat::Bmp | ImageFormat::Tiff | ImageFormat::Jpeg) => {
-            Ok((reader.decode()?.into_rgba8(), false))
+            let decoder = bounded(reader.into_decoder()?)?;
+            Ok((
+                image::DynamicImage::from_decoder(decoder)?.into_rgba8(),
+                false,
+            ))
         }
         _ => Err("Choose a PNG, JPEG, WebP, BMP, TIFF or GIF image.".into()),
     }
@@ -374,7 +408,9 @@ fn cluster_colors(colors: &[(Rgb, u64)], count: usize) -> Vec<(Rgb, u64)> {
 
     let mut assignments = vec![0; colors.len()];
     let mut weights = vec![0; count];
-    for _ in 0..12 {
+    // Count one final assignment after the twelfth update, so ranking
+    // always uses the returned centers even when they haven't converged.
+    for iteration in 0..=12 {
         weights.fill(0);
         let mut sums = vec![[0; 3]; count];
         for (&(rgb, weight), assignment) in colors.iter().zip(&mut assignments) {
@@ -388,6 +424,9 @@ fn cluster_colors(colors: &[(Rgb, u64)], count: usize) -> Vec<(Rgb, u64)> {
             }
         }
 
+        if iteration == 12 {
+            break;
+        }
         let mut next = centers.clone();
         let mut nearest = vec![u32::MAX; count];
         let means: Vec<Rgb> = sums
@@ -578,6 +617,55 @@ pub async fn export_icons(
 mod tests {
     use super::*;
     use image::{codecs::gif::GifEncoder, Frame};
+
+    #[test]
+    fn oversized_headers_fail_before_decoding_for_every_consumer() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A narrow GIF over the side limit, then two 8001 x 4000 images
+        // over the pixel limit. The payloads only encode tiny images.
+        let mut gif = Vec::new();
+        GifEncoder::new(&mut gif)
+            .encode_frame(Frame::new(RgbaImage::new(1, 1)))
+            .unwrap();
+        gif[6..8].copy_from_slice(&16385u16.to_le_bytes());
+        let png = STANDARD
+            .decode(concat!(
+                "iVBORw0KGgoAAAANSUhEUgAAH0EAAA+gCAYAAACYqUGG",
+                "AAAAFUlEQVR4nGP8z8DwnwEPYGIgAABeGQIGjAfFtQAAAABJRU5ErkJggg=="
+            ))
+            .unwrap();
+        let mut webp = Cursor::new(Vec::new());
+        RgbaImage::new(1, 1)
+            .write_to(&mut webp, ImageFormat::WebP)
+            .unwrap();
+        let mut webp = webp.into_inner();
+        assert_eq!(&webp[12..16], b"VP8L");
+        webp[21..25].copy_from_slice(&(8000u32 | (3999 << 14)).to_le_bytes());
+        for (ext, bytes) in [("gif", gif), ("png", png), ("webp", webp)] {
+            let path = tmp.path().join(format!("large.{ext}"));
+            fs::write(&path, &bytes).unwrap();
+            for error in [
+                inspect(&path).err(),
+                make_icons(&path, tmp.path(), false, None).err(),
+                palette(&path, 5).err(),
+                encode_raster_file(&path).err(),
+                decode_raster_data(&STANDARD.encode(&bytes)).err(),
+            ] {
+                let message = error.expect("oversized image accepted").to_string();
+                assert!(message.contains("32,000,000 pixels"), "{ext}: {message}");
+            }
+        }
+        assert!(!tmp.path().join("icons").exists());
+    }
+
+    #[test]
+    fn palette_weights_follow_the_last_center_update() {
+        // This ramp still moves a cluster boundary on iteration twelve.
+        let colors: Vec<_> = (0..126).map(|v| ([v; 3], 1)).collect();
+        let clusters = cluster_colors(&colors, 6);
+        let weights: Vec<_> = clusters.iter().map(|&(_, weight)| weight).collect();
+        assert_eq!(weights, [23, 19, 23, 21, 21, 19]);
+    }
 
     #[test]
     fn raster_round_trip_checks_mime_and_saves_exact_source_bytes() {

@@ -27,9 +27,10 @@ export function InputProvider({ children }: PropsWithChildren) {
       }).finally(() => window.clearTimeout(timeout));
     }
 
-    async function open(id: ToolId, input: Input, focus = true) {
+    async function open(id: ToolId, input: Input, focus = true, onInspectionFailure?: () => void) {
       setError("");
       if (!compatible(input).some(tool => tool.id === id)) {
+        onInspectionFailure?.();
         setError(`${tools.find(tool => tool.id === id)?.name} cannot open ${input.path}. Choose a supported input.`);
         return false;
       }
@@ -66,7 +67,7 @@ export function InputProvider({ children }: PropsWithChildren) {
         } finally {
           setTransferring(id, false);
         }
-        return input ? open(id, input, false) : false;
+        return input ? open(id, input, false, onInspectionFailure) : false;
       },
       register(id, load) {
         loaders.current.set(id, load);
