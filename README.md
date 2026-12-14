@@ -2,11 +2,10 @@
 
 ![CipherLoom](branding/CipherLoomBanner.png)
 
-A desktop toolkit for web developers, designers and content creators. Use 25 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Built with Tauri, React and Rust.
+A desktop toolkit for web developers, designers and content creators. Use 32 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Built with Tauri, React and Rust.
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
-![Binary Size](https://img.shields.io/badge/binary-22MB-green)
 
 ## Download
 
@@ -192,6 +191,54 @@ The default export keeps text and vectors. **Downsample large RGB images** can r
 
 An export can contain up to 100 files and 2,000 selected page references. Password-protected PDFs, signature fields, interactive forms and optional layers are unsupported. Links to omitted pages may be removed or stop export. If selected and omitted pages share graphics, a partial export or single-page compression preview may be blocked to keep excluded content out of the result. Try exporting all pages together. Check bookmarks before distributing a copy.
 
+### Optional models
+
+Choose **Menu → Optional models**. Background Remover uses U²-Net Portable (4.6 MB), and Automatic Captions uses multilingual Whisper Tiny (77.7 MB). Open a model’s details to see its source, license, download size and SHA-256 checksum. Choose **Download** or **Import file**. An imported file must match the pinned version exactly. A failed installation keeps the previous verified model. You can cancel, retry or remove an installed model from this menu.
+
+Both models run on the CPU after installation. Downloads need a network connection. Inference works offline. Model files live separately from the executable, inside the app’s settings directory under `models`.
+
+### Background Remover
+
+Install U²-Net Portable, then choose **Open photo** and **Run**. Check edges on a checkerboard, light or dark background. Drag with **Erase** or **Restore**, or focus the preview and use the arrow keys and Space. Shift moves ten pixels. Undo reverses a stroke. Export to PNG or WebP to retain transparency.
+
+Images are limited to 64 MiB, 8,192 pixels per side and 16,777,216 pixels in total. The tool uses the first frame of animations. Cancel waits for an in-progress inference or encoding operation to return before discarding the unfinished result.
+
+### Screenshot Editor
+
+Open an image, paste one with Ctrl+V, or choose **Capture region** on Windows. Drag to draw arrows or rectangles, or enter a label and click to place it. For keyboard placement, focus the preview, move with the arrow keys and press Enter at each endpoint. Use Undo or Redo to revise the edit.
+
+**Blur** softens an area but may leave details readable. Use **Redact** for a solid cover. **Copy PNG** and **Save PNG** flatten all marks and permanently replace the covered pixels in the copy. The original remains unchanged. Animated inputs use their first frame.
+
+### Social Media Resizer
+
+Open a photo and select several output sizes. Adjust the label, dimensions and horizontal and vertical focus for each crop, or select **Fit with padding** and choose the padding color. Review each frame before exporting. Each output gets its own name so you can keep earlier exports.
+
+### Video Trimmer
+
+Open a video, scrub to preview a frame and mark the start and end in seconds. Split a range, add more clips, or use **Move earlier** and **Move later** to change the order. Select **Export MP4** to render up to 16 ranges.
+
+Output uses 30 fps, H.264 video and AAC audio. The first clip sets the display size, limited to 4,096 px. Other clips fit inside that frame with padding. Clips without audio contribute silence so later audio stays aligned.
+A cut that contains no video frame stops the export. Widen the selected range or move it slightly to include a frame.
+
+### Audio Converter
+
+Use **Open audio** to start a batch, then **Add files** to include additional tracks. Review the source details and proposed filenames. Choose MP3, WAV, FLAC, AAC or Ogg Vorbis, set the sample rate and channel count, then select a destination folder. Lossy encoders also offer bitrate choices. Availability depends on the local FFmpeg build. Completed outputs remain available if you cancel a later item.
+
+Raw AAC files can report estimated durations. For exact time comparisons, measure the decoded audio.
+
+### Watermark Studio
+
+Open an image and add more images for a batch. Choose text and an installed font or pick a local logo. Preview placement, width, opacity and margins, then select **Export PNGs**. Use the actual saved paths in **Send to**. Restart after installing new fonts. The text renderer supports single-line outline glyphs and kerning. Complex script shaping and color emoji are unsupported.
+
+
+### Automatic Captions
+
+Choose **Open media** and select an audio file or a video with an audio track. Choose a language or use automatic detection, then **Transcribe** with Whisper Tiny installed. Review the text, start and end times in milliseconds. Use **Preview cue** or load a 30-second preview from any point. **Add cue** also works without transcription. Empty, overlapping or out-of-range cues block export.
+
+Save a UTF-8 SRT or VTT file, or choose a position, font, size and color to render captions into a new MP4. MP4 rendering requires video input and local FFmpeg support for the ass filter, libx264 and AAC. Media must have a measurable duration of up to 24 hours. Files with unreliable duration estimates can take longer to open. Review automatic transcripts before publishing.
+
+The desktop checks for these tools ran on Windows. Other platforms need separate testing.
+
 ## Themes
 
 10 built-in themes with live switching
@@ -246,7 +293,8 @@ Automatic installs are signature-checked: the downloaded exe must match `CipherL
 
 ### Prerequisites
 - [Node.js](https://nodejs.org/) 22+
-- [Rust](https://rustup.rs/) 1.77+
+- [Rust](https://rustup.rs/) 1.94 or newer
+- CMake, a C++ toolchain and LLVM with libclang for the native speech runtime. On Windows, use the Visual Studio C++ build tools and Windows SDK. If bindgen cannot locate LLVM, set `LIBCLANG_PATH` to the folder containing `libclang.dll` in the build shell. Run the build in a developer shell with the C++ and Windows SDK headers available.
 - npm
 
 ### Setup
