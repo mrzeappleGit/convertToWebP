@@ -1,6 +1,7 @@
 mod assets;
 mod capture;
 mod exports;
+mod metadata;
 mod media;
 use std::path::{Path, PathBuf};
 use std::fs;
@@ -1278,6 +1279,8 @@ pub fn run() {
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
             exports::read_json,
             exports::read_utf8,
+            exports::read_document, exports::publish_document,
+            metadata::inspect_metadata, metadata::clean_photo,
             assets::encode_raster, assets::decode_raster, assets::save_raster,
             assets::validate_raster_file,
             pick_file,

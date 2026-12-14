@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(22);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(23);
+  });
+
+  it("opens Metadata Inspector from Files & PDFs with no automatic export", async () => {
+    render(<App />);
+    click("Files & PDFs");
+    click("Metadata Inspector");
+    expect(await screen.findByRole("heading", { name: "Metadata Inspector" })).toBeVisible();
+    expect(button("Open file")).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Save cleaned copy" })).toBeNull();
   });
 
   it("opens Screen Color Picker from Design without capturing", async () => {

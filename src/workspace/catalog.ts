@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -22,6 +22,7 @@ export interface Input {
 
 export const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
 export const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
+export const metadataExtensions = [...images, ...videos, "mp3", "wav", "aac", "m4a", "flac", "ogg", "opus", "wma"];
 export const codeExtensions = ["html", "htm", "css", "js", "mjs", "cjs", "sql"];
 export const diffExtensions = ["txt", "md", "markdown", "csv", "json", ...codeExtensions, "ts", "tsx", "jsx", "py", "rs"];
 const imageFolder = "image folder";
@@ -138,6 +139,13 @@ export const tools: Tool[] = [
     keywords: ["convert", "export", "document", "jpg"],
     accepts: ["pdf"],
     load: () => import("../components/PdfToImage").then(m => ({ default: m.PdfToImage })),
+  },
+  {
+    id: "metadata", name: "Metadata Inspector", category: "Files & PDFs", icon: "ⓘ",
+    purpose: "Inspect photos, audio and video or remove private tags from image copies.",
+    keywords: ["EXIF", "GPS", "IPTC", "XMP", "location", "privacy", "clean", "streams"],
+    accepts: metadataExtensions,
+    load: () => import("../components/Metadata").then(m => ({ default: m.Metadata })),
   },
   {
     id: "text", name: "Text Formatter", category: "Text", icon: "Aa",

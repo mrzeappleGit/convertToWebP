@@ -20,6 +20,7 @@ describe("tool catalog", () => {
       ["contrast", "Contrast Checker", "Design"],
       ["renamer", "File Renamer", "Files & PDFs"],
       ["pdf", "PDF to Image", "Files & PDFs"],
+      ["metadata", "Metadata Inspector", "Files & PDFs"],
       ["text", "Text Formatter", "Text"],
       ["json", "JSON Formatter", "Developer"],
       ["code", "Code Formatter", "Developer"],
@@ -32,9 +33,10 @@ describe("tool catalog", () => {
 
 describe("compatible", () => {
   it.each([
-    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "converter", "crop", "favicon", "palette", "picker", "renamer", "svg"] },
+    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "converter", "crop", "favicon", "metadata", "palette", "picker", "renamer", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
-    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "renamer", "thumbnail", "vcompress", "video"] },
+    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "metadata", "renamer", "thumbnail", "vcompress", "video"] },
+    { extensions: ["MP3", "wav", "aac", "m4a", "flac", "ogg", "opus", "wma"], ids: ["metadata", "renamer"] },
     { extensions: ["PDF"], ids: ["pdf", "renamer"] },
     { extensions: ["JSON"], ids: ["diff", "json", "renamer"] },
     { extensions: ["html", "htm", "CSS", "js", "mjs", "cjs", "SQL"], ids: ["code", "diff", "renamer"] },
@@ -61,7 +63,7 @@ describe("compatible", () => {
 
   it("excludes the sender", () => {
     expect(compatible({ path: "A.PNG", kind: "file", hasImages: false }, "crop").map(t => t.id).sort())
-      .toEqual(["base64", "converter", "favicon", "palette", "picker", "renamer", "svg"]);
+      .toEqual(["base64", "converter", "favicon", "metadata", "palette", "picker", "renamer", "svg"]);
   });
 });
 
@@ -80,6 +82,7 @@ describe("searchTools", () => {
     expect(searchTools("minify javascript", []).map(t => t.id)).toEqual(["code"]);
     expect(searchTools("compare markdown", []).map(t => t.id)).toEqual(["diff"]);
     expect(searchTools("minify vector", []).map(t => t.id)).toEqual(["svgopt"]);
+    expect(searchTools("remove EXIF GPS", []).map(t => t.id)).toEqual(["metadata"]);
     expect(searchTools("developer data URL", []).map(t => t.id)).toEqual(["base64"]);
     expect(searchTools("developer barcode", []).map(t => t.id)).toEqual(["qr"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
@@ -94,7 +97,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "picker", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
+      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "converter", "svg", "json", "metadata", "pdf", "qr", "picker", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {
