@@ -1,5 +1,8 @@
 export function encodeText(text: string): string {
-  const bytes = new TextEncoder().encode(text);
+  return encodeBytes(new TextEncoder().encode(text));
+}
+
+export function encodeBytes(bytes: Uint8Array): string {
   const chunks = [];
   const chunkSize = 24 * 1024; // A multiple of 3 keeps padding at the end.
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {

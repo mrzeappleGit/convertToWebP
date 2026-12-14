@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(25);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(26);
+  });
+
+  it("opens Background Remover from Images without starting segmentation", async () => {
+    render(<App />);
+    click("Images");
+    click("Background Remover");
+    expect(await screen.findByRole("heading", { name: "Background Remover" })).toBeVisible();
+    expect(button("Open photo")).toBeEnabled();
+    expect(button("Run")).toBeDisabled();
   });
 
   it("opens PDF Toolkit from Files & PDFs without starting an export", async () => {

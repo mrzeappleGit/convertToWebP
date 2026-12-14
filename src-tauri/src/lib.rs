@@ -1,4 +1,5 @@
 mod assets;
+mod background;
 mod models;
 mod jobs;
 mod capture;
@@ -1276,6 +1277,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             models::model_status, models::install_model, models::remove_model, jobs::cancel_job,
+            background::preview_cutout, background::segment_image, background::export_cutout,
             capture::capture_display, capture::sample_pixel,
             media::media_info, media::preview_frame, media::save_frame,
             media::export_gif, media::gif_preview, media::extract_audio,

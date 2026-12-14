@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -55,6 +55,13 @@ export const tools: Tool[] = [
     keywords: ["before", "after", "original", "export", "zoom", "slider"],
     accepts: images,
     load: () => import("../components/ImageCompare").then(m => ({ default: m.ImageCompare })),
+  },
+  {
+    id: "background", name: "Background Remover", category: "Images", icon: "◩",
+    purpose: "Cut out a subject locally and refine transparent edges.",
+    keywords: ["cutout", "mask", "erase", "restore", "alpha", "photo", "segmentation"],
+    accepts: images,
+    load: () => import("../components/Background").then(m => ({ default: m.Background })),
   },
   {
     id: "video", name: "Video Converter", category: "Video", icon: "▶",

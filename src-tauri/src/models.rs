@@ -148,6 +148,11 @@ fn verified(root: &Path, m: &Model) -> Result<VerifiedModel, String> {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn test_background(root: &Path) -> Result<VerifiedModel, String> {
+    verified(root, &manifest("background")?)
+}
+
 pub(crate) fn acquire(id: &str) -> Result<VerifiedModel, String> {
     let model = verified(&storage(), &manifest(id)?)?;
     if id == "speech" {
