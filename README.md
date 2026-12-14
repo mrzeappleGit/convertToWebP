@@ -110,6 +110,10 @@ Draw shapes on images and generate SVG path data.
 - **Export**: Save as `.svg` file or copy to clipboard
 - **Zoom**: Zoom in/out with controls
 
+### Image limits for website assets and Base64
+
+Favicon Generator, Color Palette Extractor and Base64 Encoder accept PNG, JPEG, WebP, BMP, TIFF and GIF images up to 16,384 pixels per side and 32 million pixels in total. This protects open work when a highly compressed image would expand into a very large bitmap. For larger images, resize a copy in Image Converter first. Base64 also limits the image file itself to 10 MiB.
+
 ### Favicon Generator
 
 Open a logo or send it from Image Crop. Choose **Fit whole image** to show the entire logo, or **Center crop** to fill the square. Check the small previews before choosing **Export icons**. For animated images the tool takes the first frame.
@@ -148,7 +152,7 @@ Open a video, drag the timeline or enter a time in seconds, then choose **Save f
 
 ### Video to GIF
 
-Set the start and end times in seconds. Adjust width, frame rate and palette size, then select **Save GIF** to see the looping animation and its size in bytes. The default uses up to five seconds, up to 480 px wide, 12 fps and 256 colors. The output preserves the aspect ratio and has no sound.
+Set the start and end times in seconds. Adjust width, frame rate and palette size, then select **Save GIF** to see the looping animation and its size in bytes. The default uses up to five seconds, up to 480 px wide, 12 fps and 256 colors. The output preserves the aspect ratio and has no sound. If the source audio lasts longer than the video, the GIF holds the last frame for the rest of the selected interval.
 
 To keep previews manageable, GIFs are limited to 4,096 px per side, 6,000 frames and 64 million total pixels across all frames. For larger clips, shorten the selection or reduce the width or frame rate.
 
