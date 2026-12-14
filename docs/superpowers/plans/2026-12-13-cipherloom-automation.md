@@ -211,3 +211,13 @@ Windows verification on 14 December 2026 at d76b913
 - The six built-in templates created twelve inspected outputs from offline fixtures. Checked WebP dimensions and size, H.264/AAC and a still frame, offline speech and SRT, three social sizes, WAV and MP3, visible branding on both copies and verified JPEG cleanup with unsupported files skipped. Reopened Steps and Advanced exports matched byte-for-byte. Checked conditional routing, partial failure and retry, replaced sources and redirected destinations. Verified offline segmentation, speech and native capture.
 - Watches ignored existing and nested files, coalesced temporary renames, skipped replacements until manual approval, kept approved settings through library edits and restart, and paused on a missing logo, a redirected folder or a full queue. With 499 queued files and three arrivals, one ran automatically and the other two stayed available for manual submission. No automatic backlog after resume or restart. Session job paths were absent from saved watch definitions.
 - Verified the SHA-256 of the packaged executable against the tested build and both companion binaries against their sources. Kept the two earlier milestones, the release version and the local branch. macOS and Linux desktop behavior remains unverified.
+
+### Post-review verification
+
+At 0e36046, manual and workflow filenames agreed across the four case options with slug formatting both on and off. The packaged app rejected unsafe names and collisions, preserved the existing target, and completed a case-only rename on Windows. A mixed workflow exported the matching JPEG while the unrelated text file stayed exclusively locked. A flaky test for missing files now waits for the session to persist the previous path before testing replacement.
+
+The final run passed 589 frontend tests, 113 standard native tests, and four offline fixture tests. The network test stayed excluded. Lint found 28 existing source errors, one existing configuration error and generated target files. There were no new tracked source errors. The focused final review accepted all fixes.
+
+Fresh Home timings after the fixes were 801, 787 and 1,079 ms. All 268 startup samples were dark. On the earlier shortcut timing check, the same immediate automated keypress failed to reach the DOM on both prior builds. A separate DOM event at first Home display opened search immediately. On the final package, search opened at startup, the workflow required explicit Run, and all six templates passed again.
+
+Windows executable SHA-256 was 9CF86C2560AAAD492B7AE269D42C4603E8876F0621331C25F574011F5287F333.

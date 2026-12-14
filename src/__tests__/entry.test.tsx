@@ -217,15 +217,17 @@ it.each(["File Renamer", "Video Converter", "Video Compressor"])("keeps the prev
   await drop("previous.mp4");
   chooseTool(name);
   expect(await screen.findByDisplayValue("previous.mp4")).toBeVisible();
-  const history = JSON.parse(localStorage.getItem(storageKey)!).recent;
-  expect(history[0].path).toBe("previous.mp4");
+  // The tool can display the selection before the session persists its history.
+  const recent = () => JSON.parse(localStorage.getItem(storageKey)!).recent;
+  await waitFor(() => expect(recent()[0]?.path).toBe("previous.mp4"));
+  const history = recent();
   await drop("deleted.mp4");
   vi.mocked(invoke).mockRejectedValueOnce(Error("File missing"));
   chooseTool(name);
   expect(await screen.findByRole("alert")).toHaveTextContent(/deleted.mp4.*File missing/);
   click("Dismiss");
   expect(screen.getByDisplayValue("previous.mp4")).toBeVisible();
-  expect(JSON.parse(localStorage.getItem(storageKey)!).recent).toEqual(history);
+  expect(recent()).toEqual(history);
 });
 
 it.each([

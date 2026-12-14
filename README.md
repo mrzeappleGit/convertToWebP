@@ -80,6 +80,8 @@ Batch rename files with live preview before committing.
 - **Prefix/suffix**: Add text before or after each filename
 - **Preview table**: See original → new names side by side before renaming
 
+File Renamer changes the names of your original files. It skips unsafe names and occupied destinations and reports them as errors. To keep the originals under their existing names, use **Rename copy** in Workflow Builder with an **Export** step.
+
 ### PDF to Image
 Convert PDF pages to raster images with quality control.
 - **Rendering**: Uses pdf.js (Mozilla's PDF engine) for accurate rendering
