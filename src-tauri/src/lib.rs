@@ -5,6 +5,7 @@ mod background;
 mod models;
 mod jobs;
 mod queue;
+mod shortcut;
 mod watch;
 mod workflow;
 mod capture;
@@ -1276,6 +1277,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            shortcut::set_shortcut,
             queue::queue_sources, queue::queue_begin, queue::queue_end,
             watch::watch_prepare, watch::watch_poll, watch::watch_stop,
             workflow::workflow_files, workflow::workflow_facts, workflow::workflow_targets, workflow::workflow_step,
@@ -1324,8 +1326,13 @@ pub fn run() {
             check_for_updates,
             download_and_install_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                shortcut::shutdown();
+            }
+        });
 }
 
 #[cfg(test)]

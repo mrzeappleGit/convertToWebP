@@ -1,5 +1,6 @@
 import { cancelAll, getQueue, holdQueue, pauseQueue } from "../automation/queue";
 import { startWatches, stopWatches } from "../automation/watch";
+import { useQuickActions } from "../automation/QuickActions";
 import { useCallback, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type PropsWithChildren } from "react";
 import { WorkspaceContext, ToolContext } from "./session";
 import { tools, type ToolId } from "./catalog";
@@ -75,6 +76,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     return () => { void stopWatches().catch(console.error); };
   }, []);
   const [colors] = useState(createColorTransfer);
+  const quick = useQuickActions();
   const [tabs, dispatch] = useReducer(changeTab, { opened: [], mru: [], active: null, page: "Home" });
   const [prefs, setPrefs] = useWorkspacePrefs();
   // Native callbacks and transfers need current flags even before a React paint.
@@ -180,14 +182,14 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }
 
   function closeTab(id: ToolId, onApproved: () => void) {
-    function close() { onApproved(); dispatch({ close: id }); }
+    function close() { onApproved(); quick.stagePreset(id, undefined); dispatch({ close: id }); }
     const result = attempt("close", id);
     if (result === true) close();
     else if (result) void result.then(ok => { if (ok) close(); });
   }
 
   return (
-    <WorkspaceContext.Provider value={{ tabs, dispatch, prefs, setPrefs, report, closeTab,
+    <WorkspaceContext.Provider value={{ quick, tabs, dispatch, prefs, setPrefs, report, closeTab,
       installing, prompting: !!prompt || !!queuePrompt, isPrompting: () => !!pending.current, onGoTo,
       canStartEntry, setInstalling, setTransferring, claimTransfer,
       transferring: id => transferIds.has(id),

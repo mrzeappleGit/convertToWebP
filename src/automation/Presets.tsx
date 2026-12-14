@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ToolId } from "../workspace/catalog";
 import { Modal } from "../workspace/SessionProvider";
 import { useGuard } from "../workspace/guards";
+import { WorkspaceContext } from "../workspace/session";
 import { deleteRecord, duplicateRecord, listPresets, renameRecord, saveRecord, type Preset } from "./library";
 import { hasPresets, panelOptions, presetOptions, type Options, type ToolOptions } from "./options";
 
@@ -17,6 +18,8 @@ type Props<T extends ToolId> = {
 export function Presets<T extends ToolId>(props: Props<T>) {
   const { tool, draft, disabled } = props;
   const guard = useGuard();
+  const quick = useContext(WorkspaceContext)?.quick;
+  const staged = !props.step && quick?.presets[tool];
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Preset[]>([]);
   const [name, setName] = useState("");
@@ -75,6 +78,7 @@ export function Presets<T extends ToolId>(props: Props<T>) {
       const settings = panelOptions(tool, draft, item.value.options);
       if (!await guard("replace", tool)) return;
       props.apply(settings);
+      if (staged) quick?.stagePreset(tool);
     }
     setOpen(false);
   }
@@ -89,6 +93,14 @@ export function Presets<T extends ToolId>(props: Props<T>) {
 
   return <>
     <button className="wwk-btn sm" disabled={disabled} onClick={show}>Custom Presets</button>
+    {staged && <div style={{ display: "flex", gap: 6, flexWrap: "wrap", overflowWrap: "anywhere", minWidth: 0 }}>
+      <button className="wwk-btn sm primary" disabled={pending || disabled}
+        style={{ whiteSpace: "normal", maxWidth: "100%" }}
+        onClick={() => void run(() => apply(staged))}>Apply {staged.value.name}</button>
+      <button className="wwk-btn sm" disabled={pending} onClick={() => quick?.stagePreset(tool)}>Dismiss preset</button>
+      {disabled && <small>Finish setup in this tool to apply the preset.</small>}
+      {error && !open && <span role="alert">{error}</span>}
+    </div>}
     {open && createPortal(<Modal className="preset-dialog" aria-label="Custom Presets"
       style={{ width: 550, maxHeight: "85vh", overflow: "auto" }}
       onDismiss={() => setOpen(false)}>

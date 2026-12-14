@@ -72,11 +72,18 @@ function RunSettings({ graph, change, task, previewed }: EditorProps & { preview
 }
 
 export function WorkflowBuilder() {
+  const { quick } = useWorkspace();
+  // Only an approved Quick Action replaces the editor. Switching tabs or
+  // staging an unrelated preset preserves all draft, history and input state.
+  return <WorkflowEditor key={quick.workflow?.key} initial={quick.workflow?.initial} />;
+}
+
+function WorkflowEditor({ initial }: { initial?: Workflow }) {
   const guard = useGuard();
   const { dispatch } = useWorkspace();
   const [busy, track] = usePending();
   const [saved, setSaved] = useState<Workflow[]>([]);
-  const [draft, setDraft] = useState(fresh);
+  const [draft, setDraft] = useState(() => initial ?? fresh());
   const [baseline, setBaseline] = useState(draft);
   const [history, setHistory] = useState<Workflow[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
@@ -87,7 +94,7 @@ export function WorkflowBuilder() {
   const [deleting, setDeleting] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [template, setTemplate] = useState(templates()[0]);
-  const [setup, setSetup] = useState(false);
+  const [setup, setSetup] = useState(!!initial);
   const [skips, setSkips] = useState<string[]>([]);
   const { graph, name } = draft;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);

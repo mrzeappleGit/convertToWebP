@@ -115,6 +115,7 @@ function Shell() {
   const [updateError, setUpdateError] = useState("");
 
   useDesktopEvent<string>("update-progress", setUpdateProgress);
+  useDesktopEvent("quick-actions", showSearch);
   useEffect(() => watchSubscription(active => subscribeClose(async () => active() && await guard("quit"))), [guard]);
 
   function showSearch() {

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from "react";
 
-const isDesktop = () => !!window.__TAURI_INTERNALS__ || ("isTauri" in window && !!window.isTauri);
+export const isDesktop = () => !!window.__TAURI_INTERNALS__ || ("isTauri" in window && !!window.isTauri);
 let events: Promise<typeof import("@tauri-apps/api/event")> | undefined;
 let windowApi: Promise<typeof import("@tauri-apps/api/window")> | undefined;
 async function currentWindow() {

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { ToolId } from "./catalog";
+import type { useQuickActions } from "../automation/QuickActions";
 import type { Status } from "./guards";
 import type { Prefs } from "./preferences";
 import type { changeTab, Tabs, WorkId } from "./tabs";
@@ -7,6 +8,7 @@ import type { changeTab, Tabs, WorkId } from "./tabs";
 export { useGuard } from "./guards";
 
 interface Session {
+  quick: ReturnType<typeof useQuickActions>;
   tabs: Tabs;
   dispatch: Dispatch<Parameters<typeof changeTab>[1]>;
   prefs: Prefs;
