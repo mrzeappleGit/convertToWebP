@@ -136,14 +136,14 @@ export function Json() {
         <div className="tool-grid">
           <label>
             JSON input
-            <textarea className="wwk-input mono" style={{ display: "block", width: "100%", resize: "vertical" }}
+            <textarea className="wwk-textarea mono developer-textarea"
               rows={8} value={draft.input} spellCheck={false} aria-invalid={!!syntaxError}
               aria-describedby={invalid ? validationId : undefined}
               onChange={event => update(event.target.value, draft.indent)} />
           </label>
           <label>
             Formatted JSON
-            <textarea className="wwk-input mono" style={{ display: "block", width: "100%", resize: "vertical" }}
+            <textarea className="wwk-textarea mono developer-textarea"
               rows={8} value={output ?? ""} readOnly />
           </label>
         </div>

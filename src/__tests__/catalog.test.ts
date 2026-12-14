@@ -18,6 +18,7 @@ describe("tool catalog", () => {
       ["text", "Text Formatter", "Text"],
       ["json", "JSON Formatter", "Developer"],
       ["base64", "Base64 Encoder", "Developer"],
+      ["qr", "QR Code Generator", "Developer"],
     ]);
   });
 });
@@ -66,6 +67,7 @@ describe("searchTools", () => {
     expect(searchTools("a11y wcag", []).map(t => t.id)).toEqual(["contrast"]);
     expect(searchTools("developer pretty print", []).map(t => t.id)).toEqual(["json"]);
     expect(searchTools("developer data URL", []).map(t => t.id)).toEqual(["base64"]);
+    expect(searchTools("developer barcode", []).map(t => t.id)).toEqual(["qr"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
   });
 
@@ -75,7 +77,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "base64", "palette", "contrast", "gradient", "favicon", "renamer", "converter", "svg", "json", "pdf", "vcompress", "video"]);
+      .toEqual(["text", "crop", "base64", "palette", "contrast", "gradient", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "vcompress", "video"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

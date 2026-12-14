@@ -184,7 +184,7 @@ export function Base64() {
         ) : (
           <label>
             {encode ? "Text input" : "Base64 input"}
-            <textarea className="wwk-input mono" style={{ display: "block", width: "100%", resize: "vertical" }}
+            <textarea className="wwk-textarea mono developer-textarea"
               rows={5} value={draft.value} spellCheck={false}
               onChange={event => {
                 invalidate();
@@ -214,7 +214,7 @@ export function Base64() {
           {copyValue !== undefined && (
             <label>
               {encode ? "Base64 result" : "Text result"}
-              <textarea className="wwk-input mono" style={{ display: "block", width: "100%", resize: "vertical" }}
+              <textarea className="wwk-textarea mono developer-textarea"
                 rows={4} value={copyValue.slice(0, previewLimit)} readOnly
                 aria-describedby={truncated ? previewNote : undefined} />
             </label>

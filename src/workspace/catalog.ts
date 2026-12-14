@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -122,6 +122,13 @@ export const tools: Tool[] = [
     keywords: ["base 64", "data URL", "binary", "decode", "base64 decoder"],
     accepts: images,
     load: () => import("../components/Base64").then(m => ({ default: m.Base64 })),
+  },
+  {
+    id: "qr", name: "QR Code Generator", category: "Developer", icon: "QR",
+    purpose: "Turn text or a URL into a scannable PNG or SVG.",
+    keywords: ["barcode", "quick response", "matrix", "error correction", "scan"],
+    accepts: [],
+    load: () => import("../components/Qr").then(m => ({ default: m.Qr })),
   },
 ];
 
