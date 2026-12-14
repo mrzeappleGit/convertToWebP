@@ -2,7 +2,7 @@
 
 ![CipherLoom](branding/CipherLoomBanner.png)
 
-A desktop toolkit for designers and developers — convert and compress images, shrink videos to an exact file size, batch-rename files, slice PDFs, transcode video, format text, crop images, and trace SVG image maps. Built with Tauri, React, and Rust.
+A desktop toolkit for web developers, designers and content creators. Work with images, video, files and text locally. Use the same workspace to turn a logo into website icons, extract a color palette and check text contrast. Built with Tauri, React and Rust.
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -18,7 +18,7 @@ Grab the latest release from [Releases](https://github.com/mrzeappleGit/convertT
 | **macOS** | `.dmg` |
 | **Linux** | `.AppImage`, `.deb`, or `.rpm` |
 
-macOS builds bundle FFmpeg. The portable Windows exe looks for `ffmpeg.exe` next to the executable or on your `PATH`. Linux packages declare `ffmpeg` as a system dependency.
+macOS builds bundle FFmpeg. On Windows, keep the `resources` folder beside the executable. CipherLoom also checks for `ffmpeg.exe` beside the executable and on your `PATH`. Linux packages declare `ffmpeg` as a system dependency.
 
 ## Getting around
 
@@ -110,9 +110,27 @@ Draw shapes on images and generate SVG path data.
 - **Export**: Save as `.svg` file or copy to clipboard
 - **Zoom**: Zoom in/out with controls
 
+### Favicon Generator
+
+Open a logo or send it from Image Crop. Choose **Fit whole image** to show the entire logo, or **Center crop** to fill the square. Check the small previews before choosing **Export icons**. For animated images the tool takes the first frame.
+
+Each export creates a new folder. Put its five PNGs, `favicon.ico` and `site.webmanifest` beside your HTML page. Use **Copy HTML** to paste the links into the page's `<head>`. If you move the icons to another directory, adjust the paths in the links.
+
+### Color Palette Extractor
+
+Open an image under **Design**, select a maximum of 2–10 colors, then choose **Extract palette**. A simple logo may produce fewer colors. Transparent pixels are ignored. Copy a swatch as HEX or RGB, or use **Copy CSS** or **Save CSS** for the full set of custom properties.
+
+### CSS Gradient Generator
+
+Choose a linear or centered radial gradient. Add up to eight color stops. Drag the handles or edit each position, HEX color and opacity numerically. For linear gradients you can also set the angle. Choose **Copy CSS** to get the background declaration.
+
+### Contrast Checker
+
+Paste two HEX colors or use the pickers to preview sample text and compare the pair against WCAG AA and AAA for regular and large text. The app checks the full ratio before rounding it for display. Use **Copy results** to share the colors and checks.
+
 ## Themes
 
-9 built-in themes with live switching:
+10 built-in themes with live switching
 
 | Theme | Style |
 |---|---|
@@ -124,6 +142,7 @@ Draw shapes on images and generate SVG path data.
 | **Cobalt** | Blue + cyan on deep navy |
 | **Textbook** | Red + blue on dark navy |
 | **Neon City** | Yellow + pink on deep violet (cyberpunk) |
+| **Cipher** | Bright teal on near-black |
 | **Bone** | Green + teal on warm light beige (light mode) |
 
 Theme selection persists across sessions.
@@ -132,7 +151,7 @@ Theme selection persists across sessions.
 
 The selected theme is saved to `%APPDATA%/mts-studios/CipherLoom/settings.json` (settings from Web Weaver Kit installs are migrated automatically).
 
-Each tool also remembers its last source/destination paths and options (format, quality, codecs, target sizes, renamer prefix/suffix, and so on) in the app's local storage.
+Some tools also remember paths and options such as quality, codecs and renaming preferences in local storage. The new tools keep drafts and previews in memory only.
 
 ## Auto-Updater
 
@@ -218,11 +237,13 @@ Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/C
 │   ├── __tests__/           # Test files
 │   ├── styles/              # CSS design system + themes
 │   ├── App.tsx              # App shell, tabs, menu, dialogs
-│   ├── themes.ts            # 9 theme definitions
+│   ├── themes.ts            # Theme definitions
 │   ├── useSettings.ts       # Settings persistence hook
 │   └── invoke.ts            # Type-safe Tauri command wrapper
 ├── src-tauri/               # Rust backend
-│   ├── src/lib.rs           # All Tauri commands
+│   ├── src/lib.rs           # Tauri setup, core commands and tool registration
+│   ├── src/assets.rs        # Local image inspection, icons and palette extraction
+│   ├── src/exports.rs       # Collision-safe file exports
 │   ├── tauri.conf.json      # Window, bundle, and plugin config
 │   └── capabilities/        # Permission definitions
 ├── branding/                # CipherLoom logos, icons, banners
