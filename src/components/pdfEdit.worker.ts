@@ -1,6 +1,6 @@
 import {
   degrees, JpegEmbedder, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream,
-  PDFObjectCopier, PDFPage, PDFPageLeaf, type PDFObject,
+  PDFObjectCopier, PDFPage, PDFPageLeaf, PDFPageTree, type PDFObject,
 } from "pdf-lib";
 import { maxFiles, maxPages } from "./pdfSelection";
 
@@ -16,14 +16,19 @@ function checkFeatures(value: PDFObject, features: { forms: boolean; layers: boo
   if (value instanceof PDFArray) value.asArray().forEach(item => checkFeatures(item, features));
   if (!(value instanceof PDFDict)) return;
   const type = value.lookup(name("Type"));
-  if (type === name("Sig") || type === name("DocTimeStamp") || value.lookup(name("FT")) === name("Sig")
+  const subtype = value.lookup(name("Subtype"));
+  const fieldType = value.lookup(name("FT"));
+  if (type === name("Sig") || type === name("DocTimeStamp") || fieldType === name("Sig")
     || value.has(name("ByteRange")) || value.has(name("DocMDP"))) {
     throw Error("Signed PDFs and signature fields are unsupported. Open an unsigned copy.");
   }
-  if (type === name("OCG") || type === name("OCMD") || value.has(name("OCProperties")) || value.has(name("OC"))) {
+  // Resource maps can assign arbitrary names (even /OC or /FT) to fonts.
+  const canHaveLayer = type === name("Annot") || type === name("XObject") || subtype === name("Image")
+    || subtype === name("Form") || (subtype instanceof PDFName && value.has(name("Rect")));
+  if (type === name("OCG") || type === name("OCMD") || (canHaveLayer && value.has(name("OC")))) {
     features.layers = true;
   }
-  if (value.has(name("FT")) || value.lookup(name("Subtype")) === name("Widget")) features.forms = true;
+  if (fieldType instanceof PDFName || subtype === name("Widget")) features.forms = true;
   value.values().forEach(item => checkFeatures(item, features));
 }
 
@@ -32,7 +37,7 @@ async function openPdf(bytes: Uint8Array) {
   if (doc.isEncrypted || doc.context.trailerInfo.Encrypt) {
     throw Error("Protected PDFs are unsupported. Open an unprotected copy.");
   }
-  const features = { forms: false, layers: false };
+  const features = { forms: false, layers: doc.catalog.has(name("OCProperties")) };
   for (const [, object] of doc.context.enumerateIndirectObjects()) {
     checkFeatures(object instanceof PDFRawStream ? object.dict : object, features);
   }
@@ -137,10 +142,15 @@ function checkSharedGraphics(source: PDFDocument, included: Set<PDFObject>) {
   for (const { node, ref } of source.getPages()) {
     const seen = included.has(ref) ? selected : omitted;
     const other = seen === selected ? omitted : selected;
-    const pending: (PDFObject | undefined)[] = [node.Resources(), node.Annots(), node.Contents()];
+    // Include thumbnails and private page data along with inherited resources.
+    // The copier severs the page-tree parent before following references.
+    const pending: (PDFObject | undefined)[] = [node.Resources()];
+    for (const [key, value] of node.entries()) {
+      if (key !== PDFName.Parent) pending.push(value);
+    }
     while (pending.length) {
       const item = source.context.lookup(pending.pop());
-      if (!item || seen.has(item) || item instanceof PDFPageLeaf) continue;
+      if (!item || seen.has(item) || item instanceof PDFPageLeaf || item instanceof PDFPageTree) continue;
       seen.add(item);
       if (item instanceof PDFRawStream) {
         const dict = item.dict;

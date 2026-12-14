@@ -114,6 +114,37 @@ describe("PdfToolkit · PDF Toolkit", () => {
     }
   });
 
+  it.each(["Thumb", "PieceInfo"])("blocks an unused image aliased by an omitted page's %s", async key => {
+    const pdf = await fixture("ABC");
+    const [a, b] = pdf.getPages();
+    const image = pdf.context.register(pdf.context.stream(new Uint8Array([51, 100, 233]), {
+      Type: "XObject", Subtype: "Image", ColorSpace: "DeviceRGB", BitsPerComponent: 8, Width: 1, Height: 1,
+    }));
+    a.node.setXObject(PDFName.of("Unused"), image);
+    b.node.set(PDFName.of(key), key === "Thumb" ? image : pdf.context.obj({ App: { Private: image } }));
+    const inputs = [await pdf.save()];
+    const second = { ...first, page: 1 };
+    await expect(writePdf(inputs, [[first]], false)).rejects.toThrow(/share.*resource/i);
+    await expect(writePdf(inputs, [[second]], false)).rejects.toThrow(/share.*resource/i);
+    expect(await writePdf(inputs, [[first, second], [{ ...first, page: 2 }]], false)).toHaveLength(2);
+  });
+
+  it.each(["OC", "FT", "OCProperties"])("preserves a Helvetica font aliased as /%s", async alias => {
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage();
+    const helvetica = await pdf.embedFont("Helvetica");
+    page.node.setFontDictionary(PDFName.of(alias), helvetica.ref);
+    page.node.addContentStream(pdf.context.register(pdf.context.stream(
+      "BT /" + alias + " 12 Tf 20 20 Td (Hello) Tj ET",
+    )));
+    const inputs = [await pdf.save()];
+    expect((await processPdf({ inputs })).count).toBe(1);
+    const [bytes] = await writePdf(inputs, [[first]], false);
+    const output = await PDFDocument.load(bytes);
+    const fonts = output.getPage(0).node.Resources()!.lookup(PDFName.of("Font"), PDFDict);
+    expect(fonts.lookup(PDFName.of(alias), PDFDict).lookup(PDFName.of("BaseFont"))).toBe(PDFName.of("Helvetica"));
+  });
+
   it("only reduces the embedded RGB image with explicit consent", async () => {
     const pdf = await fixture("A");
     const data = Uint8Array.from({ length: 1024 * 512 * 3 }, (_, i) => (i * i >> 7) % 251);
