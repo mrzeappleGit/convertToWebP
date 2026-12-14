@@ -28,10 +28,10 @@ export function Favicon() {
 
   const select = useInputLoader(async ({ path }) => {
     setBusy(true);
+    resetOutput();
     try {
       const info = await invoke<Art>("inspect_art", { path });
       setArt({ ...info, path });
-      resetOutput();
     } finally {
       setBusy(false);
     }
