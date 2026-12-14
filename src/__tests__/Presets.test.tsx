@@ -6,7 +6,7 @@ import { FileRenamer } from "../components/FileRenamer";
 import { Metadata } from "../components/Metadata";
 import { TextFormatter } from "../components/TextFormatter";
 import { invoke } from "../invoke";
-import { presetOptions, hasPresets, type Options } from "../automation/options";
+import { panelOptions, presetOptions, hasPresets, type Options } from "../automation/options";
 import { saveRecord, listRecords, type LibraryRecord } from "../automation/library";
 import { Presets } from "../automation/Presets";
 
@@ -87,6 +87,15 @@ describe("Presets · Custom Presets", () => {
     const result = presetOptions("social", { variants: [variant] });
     variant.width = "1";
     expect(result).toEqual(examples.social);
+  });
+
+  it("rejects AAC in WebM presets and partial updates to WebM settings", () => {
+    const webm = { fmt: "webm", vc: "VP9", ac: "Opus", crf: 31, res: "original" };
+    expect(presetOptions("video", webm)).toEqual(webm);
+    expect(() => presetOptions("video", { ...webm, ac: "AAC" })).toThrow();
+    expect(() => panelOptions("video", webm, { ac: "AAC" })).toThrow();
+    expect(() => panelOptions("video", { ...webm, fmt: "mp4", vc: "H.264", ac: "AAC" },
+      { fmt: "webm", vc: "VP9" })).toThrow();
   });
 
   it("rejects incompatible records without rewriting them", async () => {

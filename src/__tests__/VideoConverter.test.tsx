@@ -28,6 +28,20 @@ describe("VideoConverter", () => {
     render(<VideoConverter />);
     fireEvent.click(screen.getByText("WEBM"));
     expect(screen.getByDisplayValue("VP9")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Opus")).toBeVisible();
+    expect(screen.queryByRole("option", { name: "AAC" })).toBeNull();
+    fireEvent.click(screen.getByText("MP4"));
+    expect(screen.getByDisplayValue("AAC")).toBeVisible();
+  });
+
+  it("repairs a saved WebM audio setting that is no longer supported", () => {
+    localStorage.setItem("cipherloom.video.fmt", JSON.stringify("webm"));
+    localStorage.setItem("cipherloom.video.vc", JSON.stringify("VP9"));
+    localStorage.setItem("cipherloom.video.ac", JSON.stringify("AAC"));
+    render(<VideoConverter />);
+    expect(screen.getByDisplayValue("Opus")).toBeVisible();
+    expect(screen.queryByRole("option", { name: "AAC" })).toBeNull();
+    expect(localStorage.getItem("cipherloom.video.ac")).toBe(JSON.stringify("Opus"));
   });
 
   it("has CRF quality slider", () => {

@@ -54,6 +54,7 @@ function requestQr(request: QrRequest, signal?: AbortSignal) {
 
 export function Qr() {
   const [draft, setDraft] = useState(defaults);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
   const [result, setResult] = useState<Generation>();
   const [saved, setSaved] = useState<string>();
   const [error, setError] = useState("");
@@ -64,11 +65,11 @@ export function Qr() {
   const hasText = !!text.trim();
   const currentResult = hasText && result?.revision === generation ? result : undefined;
   const matrix = currentResult?.matrix;
-  const generating = hasText && !currentResult;
+  const generating = hasText && !needsRefresh && !currentResult;
   useToolStatus(busy || generating, dirty);
 
   useEffect(() => {
-    if (!hasText) return;
+    if (!hasText || needsRefresh) return;
     const controller = new AbortController();
     requestQr({ kind: "matrix", text, correction }, controller.signal).then(response => {
       if (controller.signal.aborted) return;
@@ -80,7 +81,7 @@ export function Qr() {
       }
     });
     return () => controller.abort();
-  }, [hasText, text, correction, generation]);
+  }, [hasText, text, correction, generation, needsRefresh]);
 
   const size = Number(draft.size);
   const margin = Number(draft.margin);
@@ -100,6 +101,7 @@ export function Qr() {
 
   function update<Key extends keyof typeof draft>(key: Key, value: (typeof draft)[Key]) {
     revision.current++;
+    if (key === "text" || key === "correction") setNeedsRefresh(false);
     setDraft(current => ({
       ...current,
       [key]: value,
@@ -152,7 +154,9 @@ export function Qr() {
       presets={<Presets tool="qr" disabled={busy || generating} draft={draft}
         apply={o => {
           revision.current++;
-          setDraft({ ...draft, ...o, generation: draft.generation + 1 });
+          const changed = correction !== o.correction;
+          if (changed && hasText) setNeedsRefresh(true);
+          setDraft({ ...draft, ...o, generation: generation + (changed ? 1 : 0) });
           setDirty(true);
           setSaved(undefined);
           setError("");
@@ -198,6 +202,8 @@ export function Qr() {
               <rect width={side} height={side} fill={background} />
               <path fill={foreground} d={pathData} />
             </svg>
+          ) : needsRefresh ? (
+            <button className="wwk-btn" type="button" onClick={() => setNeedsRefresh(false)}>Refresh preview</button>
           ) : !generating && <p className="tool-note">{hasText ? "Preview unavailable." : "Enter text or a URL to preview the code."}</p>}
           {currentResult?.retry && <button className="wwk-btn" type="button"
             onClick={() => setDraft(current => ({ ...current, generation: current.generation + 1 }))}>Retry preview</button>}

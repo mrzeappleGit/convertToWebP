@@ -129,6 +129,9 @@ export function presetOptions(tool: ToolId, draft: Options): Options {
   if (tool === "video" && o.fmt && o.vc && (o.fmt === "webm") !== (o.vc === "VP9")) {
     throw Error("Choose a video codec compatible with the container.");
   }
+  if (tool === "video" && o.fmt === "webm" && o.ac === "AAC") {
+    throw Error("Choose Opus audio for WebM.");
+  }
   if (tool === "audioconvert" && typeof o.bitrate === "number" &&
       ((o.format === "ogg" && o.bitrate > 160) || (o.format === "aac" && o.bitrate > 256))) {
     throw Error("Choose a supported bitrate.");

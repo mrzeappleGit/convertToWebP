@@ -47,7 +47,51 @@ beforeEach(() => {
   });
 });
 
+async function applyPreset(options: Record<string, string>) {
+  invoke.mockResolvedValueOnce([{ id: "test", version: 1, value: { name: "Preset", tool: "qr", options } }]);
+  fireEvent.click(screen.getByText("Custom Presets"));
+  const apply = await screen.findByText("Apply");
+  invoke.mockClear();
+  await act(async () => { fireEvent.click(apply); });
+  expect(invoke).not.toHaveBeenCalled();
+}
+
 describe("QR Code Generator", () => {
+  it("reuses the existing matrix for display-only presets", async () => {
+    render(<Qr />);
+    edit("Text or URL", payload);
+    const path = (await preview()).querySelector("path")!.getAttribute("d");
+    await applyPreset({ foreground: "#113355", size: "640" });
+    expect(TestWorker.jobs).toHaveLength(1);
+    expect((await preview()).querySelector("path")).toHaveAttribute("d", path);
+    expect((await preview()).querySelector("path")).toHaveAttribute("fill", "#113355");
+    expect(screen.getByLabelText("Export size (px)")).toHaveValue(640);
+    expect(save("PNG")).toBeEnabled();
+  });
+
+  it("waits for explicit refresh after a correction preset and keeps direct edits live", async () => {
+    render(<Qr />);
+    edit("Text or URL", payload);
+    await preview();
+    await applyPreset({ correction: "H" });
+    expect(TestWorker.jobs).toHaveLength(1);
+    expect(screen.queryByRole("img", { name: "QR code preview" })).toBeNull();
+    expect(save("PNG")).toBeDisabled();
+    expect(save("SVG")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh preview" }));
+    await preview();
+    expect(TestWorker.jobs[1].request).toEqual({ kind: "matrix", text: payload, correction: "H" });
+    expect(save("PNG")).toBeEnabled();
+    await applyPreset({ correction: "Q" });
+    expect(TestWorker.jobs).toHaveLength(2);
+    edit("Text or URL", "edited");
+    await preview();
+    expect(TestWorker.jobs[2].request).toEqual({ kind: "matrix", text: "edited", correction: "Q" });
+    edit("Error correction", "M");
+    await preview();
+    expect(TestWorker.jobs[3].request).toEqual({ kind: "matrix", text: "edited", correction: "M" });
+  });
+
   it("exports a square, integer-scaled PNG with a quiet zone and lossless UTF-8", async () => {
     render(<Qr />);
     edit("Text or URL", payload);

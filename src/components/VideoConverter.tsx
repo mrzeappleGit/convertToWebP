@@ -12,7 +12,7 @@ import { SendTo } from "../workspace/SendTo";
 
 const V_CODECS: Record<string, string[]> = { mp4: ["H.264", "H.265 (HEVC)"], webm: ["VP9"] };
 const V_MAP: Record<string, string> = { "H.264": "libx264", "H.265 (HEVC)": "libx265", "VP9": "libvpx-vp9" };
-const A_CODECS = ["AAC", "Opus"];
+const A_CODECS: Record<string, string[]> = { mp4: ["AAC", "Opus"], webm: ["Opus"] };
 const A_MAP: Record<string, string> = { AAC: "aac", Opus: "libopus" };
 const CRF_DEF: Record<string, number> = { "H.264": 23, "H.265 (HEVC)": 28, VP9: 31 };
 
@@ -29,6 +29,9 @@ export function VideoConverter() {
   const [progress, setProgress] = useState(0);
   const [log, setLog] = useState<string[]>([]);
   const logEnd = useRef<HTMLDivElement>(null);
+  const audioChoices = A_CODECS[fmt] ?? A_CODECS.mp4;
+  // Older versions offered AAC for WebM. Repair the saved choice before it can be used.
+  if (!audioChoices.includes(ac)) setAc(audioChoices[0]);
 
   useDesktopEvent<string>("ffmpeg-log", line => setLog(p => [...p, line]));
   useDesktopEvent<number>("ffmpeg-log-progress", percent => setProgress(Math.round(percent)));
@@ -108,7 +111,7 @@ export function VideoConverter() {
             <div className="wwk-field">
               <span className="wwk-label">Audio codec</span>
               <select className="wwk-input" style={{ cursor: "pointer" }} value={ac} onChange={e => setAc(e.target.value)}>
-                {A_CODECS.map(c => <option key={c}>{c}</option>)}
+                {audioChoices.map(c => <option key={c}>{c}</option>)}
               </select>
             </div>
             <div className="wwk-field">
