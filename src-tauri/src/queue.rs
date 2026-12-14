@@ -83,6 +83,20 @@ fn verify(sources: &[SourceStamp]) -> Result<(), String> {
 struct Lease {
     sources: Vec<SourceStamp>,
     canceled: Mutex<bool>,
+    workflow: Arc<Mutex<Option<crate::workflow::Stage>>>,
+}
+
+// A stage belongs to a single queue attempt. Dropping the lease on queue_end
+// cleans up its last private intermediate on success, error or cancellation.
+pub(crate) fn workflow(
+    job: &str,
+    path: &Path,
+) -> Result<Arc<Mutex<Option<crate::workflow::Stage>>>, String> {
+    let lease = lease(job)?;
+    if !lease.sources.iter().any(|s| Path::new(&s.path) == path) {
+        return Err("Workflow input wasn't approved.".into());
+    }
+    Ok(lease.workflow.clone())
 }
 
 fn leases() -> &'static Mutex<HashMap<String, Arc<Lease>>> {
@@ -138,6 +152,7 @@ fn begin(job: &str, sources: Vec<SourceStamp>) -> Result<(), String> {
         Arc::new(Lease {
             sources,
             canceled: Mutex::new(false),
+            workflow: Default::default(),
         }),
     );
     Ok(())

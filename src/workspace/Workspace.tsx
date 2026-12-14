@@ -11,6 +11,7 @@ import "../styles/workspace.css";
 const panes = new Map(tools.map(tool => [tool.id, { ...tool, Component: lazy(tool.load) }]));
 const categories = [...new Set(tools.map(tool => tool.category))];
 const automation = {
+  "Workflow Builder": lazy(() => import("../automation/WorkflowBuilder").then(module => ({ default: module.WorkflowBuilder }))),
   Queue: lazy(() => import("../automation/Queue.tsx").then(module => ({ default: module.Queue }))),
   "Brand Kits": lazy(() => import("../automation/BrandKits").then(module => ({ default: module.BrandKits }))),
 };

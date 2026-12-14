@@ -8,6 +8,7 @@ use ab_glyph::{point, Font, FontRef, ScaleFont};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{imageops, ImageFormat, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     io::Cursor,
@@ -58,6 +59,7 @@ pub(crate) enum Mark {
     Text {
         text: String,
         font: String,
+        hash: Option<String>,
         color: [u8; 3],
     },
     Logo {
@@ -91,7 +93,12 @@ pub(crate) struct WatermarkOptions {
     pub opacity: u32,
 }
 
-fn text_pixels(text: &str, name: &str, [r, g, b]: [u8; 3]) -> Result<RgbaImage> {
+fn text_pixels(
+    text: &str,
+    name: &str,
+    [r, g, b]: [u8; 3],
+    hash: Option<&str>,
+) -> Result<RgbaImage> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > 80 || text.chars().any(char::is_control) {
         return Err("Use a single line of 1 to 80 characters.".into());
@@ -101,6 +108,9 @@ fn text_pixels(text: &str, name: &str, [r, g, b]: [u8; 3]) -> Result<RgbaImage> 
         .ok_or_else(|| format!("Missing installed font: {name}"))?;
     let data =
         read_bytes(path, DOCUMENT_LIMIT).map_err(|e| format!("Cannot read font {name}: {e}"))?;
+    if hash.is_some_and(|expected| expected != STANDARD.encode(Sha256::digest(&data))) {
+        return Err(format!("Font {name} changed. Preview the workflow again."));
+    }
     let font =
         FontRef::try_from_slice_and_index(&data, *index).map_err(|_| "Invalid installed font.")?;
     // Lay out one baseline with kerning, then trim to actual ink bounds.
@@ -171,7 +181,12 @@ impl WatermarkOptions {
             return Err("Choose 1–100% width and opacity and 0–8192 px margins.".into());
         }
         let mark = match &self.mark {
-            Mark::Text { text, font, color } => text_pixels(text, font, *color)?,
+            Mark::Text {
+                text,
+                font,
+                color,
+                hash,
+            } => text_pixels(text, font, *color, hash.as_deref())?,
             Mark::Logo { path, hash } => {
                 read_image(path, hash.as_deref()).map_err(|e| format!("Logo: {e}"))?
             }
@@ -416,6 +431,7 @@ mod tests {
         assert!(settings.render(&path, None, &job).is_err());
         settings.mark = Mark::Text {
             text: "ABC".into(),
+            hash: None,
             font: "no-such-font-123456".into(),
             color: [255; 3],
         };
@@ -448,6 +464,7 @@ mod tests {
         for font in fonts.keys() {
             settings.mark = Mark::Text {
                 text: "Studio".into(),
+                hash: None,
                 font: font.clone(),
                 color: [34, 68, 102],
             };

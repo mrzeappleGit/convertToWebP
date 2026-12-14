@@ -82,7 +82,7 @@ impl Variant {
         variant.resample(src, layout, job)
     }
 
-    fn render(&self, src: &RgbaImage, job: &Job) -> Result<RgbaImage> {
+    pub(crate) fn render(&self, src: &RgbaImage, job: &Job) -> Result<RgbaImage> {
         self.resample(src, self.layout(src.dimensions().into())?, job)
     }
 

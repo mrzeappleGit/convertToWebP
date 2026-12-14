@@ -166,6 +166,24 @@ fn export(path: &Path, mask: &Mask, target: &Path, job: &Job) -> Result<String> 
         Ok(f @ (ImageFormat::Png | ImageFormat::WebP)) => f,
         _ => return Err("Save as PNG or WebP.".into()),
     };
+    let pixels = masked_pixels(path, mask, job)?;
+    let mut file =
+        NamedTempFile::new_in(target.parent().ok_or("Choose a destination.")?).map_err(error)?;
+    pixels
+        .write_to(file.as_file_mut(), format)
+        .map_err(error)?;
+    job.check()?;
+    let saved = job.publish(file, target)?;
+    job.progress(1.);
+    Ok(saved)
+}
+
+pub(crate) fn automatic_cutout(path: &Path, job: &Job) -> Result<RgbaImage> {
+    let mask = segment(path, &models::acquire("background")?, job)?;
+    masked_pixels(path, &mask, job)
+}
+
+fn masked_pixels(path: &Path, mask: &Mask, job: &Job) -> Result<RgbaImage> {
     job.check_sources()?;
     let mut source = read(path)?;
     if source.pixels.dimensions() != (mask.width, mask.height)
@@ -188,16 +206,7 @@ fn export(path: &Path, mask: &Mask, target: &Path, job: &Job) -> Result<String> 
     }
     job.check()?;
     job.progress(0.5);
-    let mut file =
-        NamedTempFile::new_in(target.parent().ok_or("Choose a destination.")?).map_err(error)?;
-    source
-        .pixels
-        .write_to(file.as_file_mut(), format)
-        .map_err(error)?;
-    job.check()?;
-    let saved = job.publish(file, target)?;
-    job.progress(1.);
-    Ok(saved)
+    Ok(source.pixels)
 }
 
 #[tauri::command]

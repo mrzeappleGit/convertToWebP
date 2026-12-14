@@ -611,6 +611,19 @@ fn decode(data: &[u8]) -> Result<DynamicImage> {
 }
 
 fn clean(path: &Path, target: &Path, allow_reencode: bool) -> Result<CleanReport> {
+    let (stage, retained, removed) = clean_stage(path, target, allow_reencode)?;
+    Ok(CleanReport {
+        path: publish(stage, target)?,
+        retained,
+        removed,
+    })
+}
+
+pub(crate) fn clean_stage(
+    path: &Path,
+    target: &Path,
+    allow_reencode: bool,
+) -> Result<(NamedTempFile, Vec<String>, Vec<String>)> {
     let data = read_bytes(path, DOCUMENT_LIMIT)?;
     let mut before = scan(&data)?;
     if before.report.extension.is_none() {
@@ -663,11 +676,7 @@ fn clean(path: &Path, target: &Path, allow_reencode: bool) -> Result<CleanReport
     if checked != displayed {
         return Err(VERIFY.into());
     }
-    Ok(CleanReport {
-        path: publish(stage, target)?,
-        retained: after.retained,
-        removed: before.removed,
-    })
+    Ok((stage, after.retained, before.removed))
 }
 
 #[cfg(test)]

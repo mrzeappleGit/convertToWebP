@@ -5,6 +5,7 @@ mod background;
 mod models;
 mod jobs;
 mod queue;
+mod workflow;
 mod capture;
 mod screenshot;
 mod variants;
@@ -1275,6 +1276,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             queue::queue_sources, queue::queue_begin, queue::queue_end,
+            workflow::workflow_files, workflow::workflow_targets, workflow::workflow_step,
             models::model_status, models::install_model, models::remove_model, jobs::cancel_job,
             background::preview_cutout, background::segment_image, background::export_cutout,
             capture::capture_display, capture::sample_pixel,

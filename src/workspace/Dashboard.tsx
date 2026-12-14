@@ -3,6 +3,7 @@ import type { useWorkspacePrefs } from "./preferences";
 import type { Page } from "./tabs";
 
 const icons = {
+  "Workflow Builder": "M3 3h6v6H3zM15 15h6v6h-6zM9 6h6a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6",
   Queue: "M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5",
   "Brand Kits": "m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5v5",
   Home: "M3 10 12 3l9 7v10H15v-7H9v7H3Z",
