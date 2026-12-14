@@ -13,8 +13,8 @@ const button = (name: string) => screen.getByRole("button", { name });
 const latestFrame = "data:image/png;base64,AQID";
 const path = "portrait.mp4";
 
-function openThumbnail(preview: (seconds: number) => Promise<string>) {
-  const sources = [path, "bad.mp4"];
+function openThumbnail(preview: (seconds: number, source: string) => Promise<string>, replacement = "bad.mp4") {
+  const sources = [path, replacement];
   const targets = ["out.jpg", null, "out.jpg"];
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd === "pick_file") return sources.shift();
@@ -23,7 +23,7 @@ function openThumbnail(preview: (seconds: number) => Promise<string>) {
       if (args?.path === "bad.mp4") throw Error("No video stream");
       return { width: 270, height: 480, duration: 2, hasAudio: true };
     }
-    if (cmd === "preview_frame") return preview(Number(args?.seconds));
+    if (cmd === "preview_frame") return preview(Number(args?.seconds), String(args?.path));
     if (cmd === "save_file_dialog") return targets.shift();
     if (cmd === "save_frame") return "out (2).jpg";
     throw Error(cmd);
@@ -35,11 +35,32 @@ function openThumbnail(preview: (seconds: number) => Promise<string>) {
   fireEvent.click(button("Open video"));
 }
 
+it("decodes the first frame once before replacing the source or recording a recent file", async () => {
+  const preview = vi.fn(async (_seconds: number, source: string) => {
+    if (source === "broken.mp4") throw Error("Decoder missing");
+    return latestFrame;
+  });
+  openThumbnail(preview, "broken.mp4");
+  await screen.findByRole("img");
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "0.75" } });
+  await screen.findByRole("img");
+  fireEvent.click(button("Open video"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Decoder missing");
+  expect(screen.getByTitle(path)).toBeVisible();
+  expect(screen.getByRole("spinbutton")).toHaveValue(0.75);
+  expect(screen.getByRole("img")).toHaveAttribute("src", latestFrame);
+  expect(preview.mock.calls).toEqual([[0, path], [0.75, path], [0, "broken.mp4"]]);
+  expect(JSON.parse(localStorage.getItem("cipherloom.workspace.v1")!).recent)
+    .toEqual([expect.objectContaining({ path, tool: "thumbnail" })]);
+});
+
 it("ignores a late preview and prevents capture of invalid timestamps", async () => {
   let finish!: (frame: string) => void;
   const stale = new Promise<string>(resolve => { finish = resolve; });
-  openThumbnail(async seconds => seconds === 0 ? stale : latestFrame);
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("preview_frame", { path, seconds: 0 }));
+  openThumbnail(async seconds => seconds === 1 ? stale : latestFrame);
+  await screen.findByRole("img");
+  fireEvent.change(screen.getByRole("slider"), { target: { value: "1" } });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("preview_frame", { path, seconds: 1 }));
   fireEvent.change(screen.getByRole("slider"), { target: { value: "1.99" } });
   const preview = await screen.findByRole<HTMLImageElement>("img");
   await act(async () => finish("data:image/png;base64,AAAA"));
@@ -55,7 +76,10 @@ it("ignores a late preview and prevents capture of invalid timestamps", async ()
 });
 
 it("keeps a failed preview visible across format changes and retries without reloading", async () => {
-  openThumbnail(vi.fn().mockRejectedValueOnce(Error("Codec unavailable")).mockResolvedValue(latestFrame));
+  openThumbnail(vi.fn().mockResolvedValueOnce(latestFrame)
+    .mockRejectedValueOnce(Error("Codec unavailable")).mockResolvedValue(latestFrame));
+  await screen.findByRole("img");
+  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1" } });
   expect(await screen.findByRole("alert")).toHaveTextContent("Codec unavailable");
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "jpg" } });
   expect(screen.getByRole("alert")).toHaveTextContent("Codec unavailable");

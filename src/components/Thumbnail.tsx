@@ -25,13 +25,16 @@ export function Thumbnail() {
     setFrame("");
     setTime(value);
   }
-  const source = useMediaSource(clearOutput, () => changeTime("0"));
+  const source = useMediaSource(clearOutput, () => {
+    setTime("0");
+    setPreviewError("");
+  }, setFrame);
   const { path, info, busy, track } = source;
   const seconds = Number(time);
   const valid = !!info && time !== "" && seconds >= 0 && seconds <= info.duration;
 
   useLayoutEffect(() => {
-    if (!path || !valid) return;
+    if (!path || !valid || frame) return;
     let current = true;
     const timer = window.setTimeout(() => {
       void track(invoke<string>("preview_frame", { path, seconds })).then(
@@ -43,7 +46,7 @@ export function Thumbnail() {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [path, attempt, seconds, valid, track]);
+  }, [path, attempt, seconds, valid, frame, track]);
 
   async function save() {
     if (!path || !valid || !frame || busy || saving) return;

@@ -11,7 +11,12 @@ pub(super) fn ffmpeg_command(exe: &Path) -> Command {
     let mut cmd = Command::new(exe);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    cmd.args(["-nostdin", "-hide_banner", "-protocol_whitelist", "file,pipe"]);
+    cmd.args([
+        "-nostdin",
+        "-hide_banner",
+        "-protocol_whitelist",
+        "file,pipe",
+    ]);
     cmd
 }
 
@@ -90,6 +95,18 @@ fn validate_time(seconds: f64, duration: f64) -> Result<(), String> {
     Ok(())
 }
 
+fn diagnostic(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
+        .trim()
+        .lines()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .chars()
+        .take(300)
+        .collect()
+}
+
 fn capture(
     exe: &Path,
     path: &str,
@@ -162,14 +179,17 @@ fn capture(
         if !out.status.success() {
             return Err(format!(
                 "Could not capture frame. {}",
-                String::from_utf8_lossy(&out.stderr).trim()
+                diagnostic(&out.stderr)
             ));
         }
         if !out.stdout.is_empty() {
             return Ok(out.stdout);
         }
         if seek == 0. {
-            return Err("No decodable video frame at this time.".into());
+            return Err(format!(
+                "No decodable video frame at this time. {}",
+                diagnostic(&out.stderr)
+            ));
         }
         back = (back * 2.).max(1.).min(seconds);
     }
@@ -234,6 +254,16 @@ pub async fn save_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_video_diagnostics_fit_in_the_panel() {
+        let log = "Decoder missing\nInvalid packet\n".repeat(500);
+        assert_eq!(
+            diagnostic(log.as_bytes()),
+            "Decoder missing\nInvalid packet"
+        );
+        assert!(diagnostic("é".repeat(800).as_bytes()).chars().count() <= 300);
+    }
 
     #[test]
     fn timestamp_must_be_in_bounds() {
