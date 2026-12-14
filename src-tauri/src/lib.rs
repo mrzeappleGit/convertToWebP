@@ -3,6 +3,7 @@ mod background;
 mod models;
 mod jobs;
 mod capture;
+mod screenshot;
 mod exports;
 mod metadata;
 mod media;
@@ -1279,6 +1280,7 @@ pub fn run() {
             models::model_status, models::install_model, models::remove_model, jobs::cancel_job,
             background::preview_cutout, background::segment_image, background::export_cutout,
             capture::capture_display, capture::sample_pixel,
+            screenshot::copy_png,
             media::media_info, media::preview_frame, media::save_frame,
             media::export_gif, media::gif_preview, media::extract_audio,
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,

@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -62,6 +62,13 @@ export const tools: Tool[] = [
     keywords: ["cutout", "mask", "erase", "restore", "alpha", "photo", "segmentation"],
     accepts: images,
     load: () => import("../components/Background").then(m => ({ default: m.Background })),
+  },
+  {
+    id: "screenshot", name: "Screenshot Editor", category: "Images", icon: "▨",
+    purpose: "Capture, annotate and redact screenshots.",
+    keywords: ["paste", "region", "arrow", "rectangle", "label", "blur", "redaction", "privacy"],
+    accepts: images,
+    load: () => import("../components/Screenshot").then(m => ({ default: m.Screenshot })),
   },
   {
     id: "video", name: "Video Converter", category: "Video", icon: "▶",

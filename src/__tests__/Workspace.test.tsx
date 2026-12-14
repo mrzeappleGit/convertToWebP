@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(26);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(27);
+  });
+
+  it("opens Screenshot Editor from Images without capturing", async () => {
+    render(<App />);
+    click("Images");
+    click("Screenshot Editor");
+    expect(await screen.findByRole("heading", { name: "Screenshot Editor" })).toBeVisible();
+    expect(button("Capture region")).toBeEnabled();
+    expect(screen.queryByLabelText("Capture preview")).toBeNull();
   });
 
   it("opens Background Remover from Images without starting segmentation", async () => {
