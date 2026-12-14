@@ -178,3 +178,5 @@ Paths below use `C/` for `src/components/`, `W/` for `src/workspace/`, `R/` for 
 - [x] Update `README.md` with actual controls, formats, limitations and tested platforms. Record phase results here, commit the guide and checklist by path and review the phase diff before continuing.
 
 Windows check at 4ace1b8 passed 369 frontend tests and 58 Rust tests. All 25 tools opened in ten themes at both sizes. Desktop checks covered both 4K displays, metadata and PDF exports with independent decoding, keyboard controls, and guarded replacement. Three paired starts reached Home in 601–635 ms. Existing TypeScript lint errors remained at 29.
+
+After the integration review, 80eaa34 passed 385 frontend and 58 Rust tests. The rebuilt Windows executable passed the PDF round trip, all-tool layout and cold starts at 703, 600 and 788 ms.
