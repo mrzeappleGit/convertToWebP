@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct SourceStamp {
-    path: String,
+    pub(crate) path: String,
     identity: String,
     size: String,
     modified: String,
@@ -68,7 +68,7 @@ fn stamp(path: &Path) -> Result<SourceStamp, String> {
     })
 }
 
-fn verify(sources: &[SourceStamp]) -> Result<(), String> {
+pub(crate) fn verify(sources: &[SourceStamp]) -> Result<(), String> {
     for source in sources {
         if stamp(Path::new(&source.path))? != *source {
             return Err(format!(

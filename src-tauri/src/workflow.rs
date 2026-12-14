@@ -499,7 +499,17 @@ fn check_media(exe: &Path, source: &Path, steps: &[Step]) -> Result<()> {
     } else {
         return Err("Choose a video or audio file.".into());
     };
+    let mut transformed = false;
     for step in steps {
+        // Original-file tests were resolved before planning. After a transform
+        // the actual stage determines which route runs. Only that route should
+        // validate its stream and range requirements against the new file.
+        if transformed && matches!(step, Step::Condition { fact } if fact != "type") {
+            break;
+        }
+        if !matches!(step, Step::Rename { .. } | Step::Condition { .. }) {
+            transformed = true;
+        }
         match step {
             Step::Trim { start, end } => {
                 if *end > (duration * 1000.).round() as u64 || *start >= *end {
@@ -629,13 +639,45 @@ pub(crate) async fn workflow_targets(
 }
 
 #[derive(Default, Serialize)]
-struct Facts {
+pub(crate) struct Facts {
     #[serde(rename = "type")]
     extension: String,
     bytes: u64,
     width: Option<u32>,
     height: Option<u32>,
     duration: Option<f64>,
+}
+
+#[tauri::command]
+pub(crate) async fn workflow_facts(
+    app: AppHandle,
+    sources: Vec<queue::SourceStamp>,
+    fact: String,
+) -> Result<Vec<Facts>> {
+    spawn_blocking(move || {
+        if sources.is_empty() || sources.len() > 500 {
+            return Err("Choose up to 500 input files.".into());
+        }
+        let mut exe = None;
+        sources
+            .iter()
+            .map(|source| {
+                let stamps = std::slice::from_ref(source);
+                queue::verify(stamps)?;
+                let stage = Stage::new(Path::new(&source.path))?;
+                let ext = extension(&stage.name);
+                if exe.is_none() && (VIDEO.contains(&ext.as_str()) || AUDIO.contains(&ext.as_str()))
+                {
+                    exe = Some(crate::find_ffmpeg(&app)?);
+                }
+                let result = stage.facts(&fact, exe.as_deref())?;
+                queue::verify(stamps)?;
+                Ok(result)
+            })
+            .collect()
+    })
+    .await
+    .map_err(error)?
 }
 
 #[derive(Default, Serialize)]
@@ -1112,6 +1154,25 @@ mod tests {
         };
         assert!(run(json!([{"kind":"frame","format":"jpg","seconds":3.0},export])).is_err());
         assert!(run(json!([{"kind":"trim","start":0,"end":2100},export])).is_err());
+        let estimated: Vec<Step> = serde_json::from_value(json!([
+            {"kind":"video","fmt":"mp4","vc":"H.264","ac":"AAC","crf":23,"res":"original"},
+            {"kind":"condition","fact":"duration"},
+            {"kind":"trim","start":0,"end":10000},export
+        ]))
+        .unwrap();
+        // An intermediate duration decides whether this trim ever applies.
+        assert!(plan(
+            std::slice::from_ref(&source),
+            &estimated,
+            &mut HashSet::new(),
+            Some(exe)
+        )
+        .is_ok());
+        // A selected trim must still reject a too-short clip.
+        let mut stage = Stage::new(&source).unwrap();
+        assert!(stage
+            .apply_with(&estimated[2], None, None, &job, Some(exe))
+            .is_err());
         let frame = run(json!([{"kind":"frame","format":"png","seconds":0.5},export])).unwrap();
         assert_eq!(image::image_dimensions(frame).unwrap(), (120, 160));
         let movie = run(json!([{"kind":"trim","start":200,"end":1200},

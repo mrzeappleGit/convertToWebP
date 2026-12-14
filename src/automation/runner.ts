@@ -143,8 +143,7 @@ const execute: JobSpec["execute"] = async (ctx, settings) => {
 
 const output = (result: unknown) => typeof result === "string" ? result : undefined;
 
-// Extension changes are deterministic. Prune impossible routes before probing
-// type-specific operations. Other tests must use the actual intermediate file.
+// Extensions are predictable even after a transformation.
 function possible(route: Route, path: string) {
   let type = path.split(".").at(-1)!.toLowerCase();
   for (const node of route.nodes) {
@@ -163,6 +162,14 @@ function possible(route: Route, path: string) {
   return true;
 }
 
+async function approve(paths: string[]) {
+  if (!paths.length) return [];
+  return (await captureSources(paths)).map(result => {
+    if ("Err" in result) throw Error(result.Err);
+    return result.Ok;
+  });
+}
+
 export async function previewRun(graph: Graph, paths: string[], label = "Workflow"): Promise<RunPreview> {
   const issues = validate(graph);
   if (issues.length) throw Error(issues.map(i => i.message).join(" "));
@@ -171,9 +178,40 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
   if (!files.length) throw Error("Choose input files or a folder.");
   if (files.length > pendingLimit) throw Error("Split the batch into selections of up to 500 files.");
   const compiled = new Map<string, Compiled>();
+  const facts = new Map<string, FileFacts>();
+  let pinned: SourceStamp[] | undefined;
   const branches = [];
   for (const route of routes(snapshot)) {
-    const inputs = files.filter(path => possible(route, path));
+    let inputs = files.filter(path => possible(route, path));
+    const estimates: string[] = [];
+    let transformed = false;
+    for (const [i, node] of route.nodes.entries()) {
+      if (!inputs.length) break;
+      if (node.kind !== "condition") {
+        if (node.kind !== "input" && node.kind !== "rename") transformed = true;
+        continue;
+      }
+      const { fact, operator, value } = node.settings;
+      if (fact === "type") continue;
+      if (transformed) {
+        estimates.push(fact + " " + operator + " " + value + " → " + route.edges[i].port);
+        continue;
+      }
+      // Pin before inspecting any bytes. The same stamps accompany the
+      // resulting jobs, even when later branches add logo dependencies.
+      if (!pinned) {
+        pinned = await approve(files);
+        for (const stamp of pinned) facts.set(stamp.path, { bytes: Number(stamp.size) });
+      }
+      const needed = new Set(inputs.filter(path => facts.get(path)?.[fact] == null));
+      if (needed.size) {
+        const sources = pinned.filter(s => needed.has(s.path));
+        const measured = await invoke<FileFacts[]>("workflow_facts", { sources, fact });
+        if (measured?.length !== sources.length) throw Error("The input's " + fact + " is unavailable.");
+        sources.forEach((s, index) => facts.set(s.path, measured[index]));
+      }
+      inputs = inputs.filter(path => selectEdges({ ...node, edges: route.edges }, facts.get(path) ?? {}).length);
+    }
     if (!inputs.length) continue;
     const steps: Operation[] = [];
     const resources: Resources = { brands: [], fonts: [] };
@@ -188,23 +226,18 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
       resources.brands.push(...entry.resources.brands);
       resources.fonts.push(...entry.resources.fonts);
     }
-    branches.push({ route, inputs, steps, resources });
+    branches.push({ route, inputs, steps, resources, estimate: estimates.join(", ") });
   }
   const brands = [...compiled.values()].flatMap(entry => entry.resources.brands);
   const unique = [...new Set([...files, ...brands.flatMap(kit => kit.logo ? [kit.logo.path] : [])])];
-  const stamps = (await captureSources(unique)).map(result => {
-    if ("Err" in result) throw Error(result.Err);
-    return result.Ok;
-  });
+  const stamps = pinned ? [...pinned, ...await approve(unique.slice(files.length))] : await approve(unique);
   const specs: JobSpec[] = [];
   const items: PreviewItem[] = [];
   const reserved: Target[] = [];
-  for (const { route, inputs, steps, resources } of branches) {
-    const { nodes, edges } = route;
+  for (const { route, inputs, steps, resources, estimate } of branches) {
+    const { nodes } = route;
     const terminal = nodes.at(-1)!;
     const branch = terminal.kind === "export" ? terminal.settings.name : "Skip";
-    const estimate = nodes.flatMap((n, i) => n.kind === "condition" && n.settings.fact !== "type"
-      ? [n.settings.fact + " " + n.settings.operator + " " + n.settings.value + " → " + edges[i].port] : []).join(", ");
     const dependencies = [...new Set(resources.brands.flatMap(kit => kit.logo ? [kit.logo.path] : []))];
     const targets = terminal.kind === "export"
       ? await invoke<Target[]>("workflow_targets", { paths: inputs, steps, reserved: [...reserved] }) : [];

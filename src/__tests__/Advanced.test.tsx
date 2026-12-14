@@ -29,6 +29,16 @@ function fork() {
   return graph;
 }
 
+function durationGate(...prefix: NodeSpec[]) {
+  const condition = createNode("condition", { fact: "duration", operator: ">=", value: "10" });
+  const skip = createNode("skip");
+  const graph = linear([createNode("input"), ...prefix, condition, createNode("trim", { end: "10" }), destination("Opening")]);
+  graph.nodes.push(skip);
+  graph.edges.at(-2)!.port = "true";
+  graph.edges.push({ from: condition.id, to: skip.id, port: "false" });
+  return graph;
+}
+
 let records: Map<string, unknown>, width: number, fail: string;
 beforeEach(() => {
   vi.resetAllMocks();
@@ -254,6 +264,67 @@ describe("Advanced · Advanced editor and conditional branches", () => {
     expect(issues(createNode("frame", { seconds: "1.25" }), createNode("fit"))).toEqual([]);
     expect(issues(createNode("video"), createNode("extract"), createNode("audio"))).toEqual([]);
     await expect(previewRun(linear([createNode("input"), createNode("captions"), destination("SRT")]), [path])).rejects.toThrow(/model/i);
+  });
+
+  it("routes mixed-duration clips before validating the selected trim", async () => {
+    const short = "C:\\Short.mp4", long = "C:\\Long.mp4";
+    const mock = calls.getMockImplementation()!;
+    calls.mockImplementation(async (cmd, args) => {
+      const files = args?.paths as string[];
+      if (cmd === "workflow_facts") return (args?.sources as {path:string}[]).map(s => ({ duration: s.path === short ? 2 : 15 }));
+      if (cmd === "workflow_targets" && files.includes(short)) throw Error("Trim range exceeds the clip duration.");
+      if (cmd === "workflow_step" && (args?.step as {kind: string}).kind === "condition")
+        return { facts: { duration: args?.path === short ? 2 : 15 } };
+      return mock(cmd, args);
+    });
+    const preview = await previewRun(durationGate(createNode("rename")), [short, long]);
+    expect(preview.items.map(i => [i.path, i.skipped, i.estimate])).toEqual([[short, true, undefined], [long, false, undefined]]);
+    const [id] = runWorkflow(preview);
+    await settled(id);
+    expect(jobs(id).map(j => [j.path, j.state])).toEqual([[long, "Completed"]]);
+    expect(steps()).toEqual(["rename", "condition", "trim", "export"]);
+    expect(calls.mock.calls.filter(([cmd]) => cmd === "workflow_facts")).toHaveLength(1);
+  });
+
+  it("estimates intermediate duration and runs no trim on the false path", async () => {
+    const mock = calls.getMockImplementation()!;
+    calls.mockImplementation(async (cmd, args) => {
+      if (cmd === "workflow_step" && (args?.step as {kind: string}).kind === "condition") return { facts: { duration: 2 } };
+      return mock(cmd, args);
+    });
+    const preview = await previewRun(durationGate(createNode("video")), ["C:\\Short.mp4"]);
+    expect(preview.items.every(i => i.estimate)).toBe(true);
+    expect(calls).not.toHaveBeenCalledWith("workflow_facts", expect.anything());
+    const [id] = runWorkflow(preview);
+    await settled(id);
+    expect(steps()).toEqual(["video", "condition"]);
+    expect(jobs(id).map(j => j.state)).toEqual(["Skipped", "Skipped"]);
+  });
+
+  it("keeps pre-probe stamps and blocks a replacement before any selected step runs", async () => {
+    let changed = false;
+    const mock = calls.getMockImplementation()!;
+    calls.mockImplementation(async (cmd, args) => {
+      if (cmd === "workflow_facts") {
+        expect(args?.sources).toEqual([expect.objectContaining({ identity: "C:\\Long.mp4" })]);
+        changed = true;
+        return [{ duration: 15 }];
+      }
+      if (changed && cmd === "queue_sources") return queueSources(args).map(({ Ok }) => ({ Ok: { ...Ok, identity: "new" } }));
+      return mock(cmd, args);
+    });
+    const [id] = runWorkflow(await previewRun(durationGate(), ["C:\\Long.mp4"]));
+    await settled(id);
+    expect(jobs(id)[0].error).toMatch(/source changed/i);
+    expect(steps()).toEqual([]);
+    await expect(retryFailed(id)).rejects.toThrow(/fresh run/i);
+  });
+
+  it("rejects unavailable source facts without validating or taking the false branch", async () => {
+    const mock = calls.getMockImplementation()!;
+    calls.mockImplementation(async (cmd, args) => cmd === "workflow_facts" ? [{}] : mock(cmd, args));
+    await expect(previewRun(durationGate(), [path])).rejects.toThrow(/duration is unavailable/i);
+    expect(calls).not.toHaveBeenCalledWith("workflow_targets", expect.anything());
   });
 
   it("compiles fixed clip times, encoder settings and a resolved speech model", async () => {
