@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -111,6 +111,13 @@ export const tools: Tool[] = [
     keywords: ["sound", "music", "rip", "bitrate"],
     accepts: videos,
     load: () => import("../components/Audio").then(m => ({ default: m.Audio })),
+  },
+  {
+    id: "trim", name: "Video Trimmer", category: "Video", icon: "✂",
+    purpose: "Cut, split and join video clips into one MP4.",
+    keywords: ["trim", "reorder", "merge", "splice", "timeline"],
+    accepts: videos,
+    load: () => import("../components/VideoTrimmer").then(m => ({ default: m.VideoTrimmer })),
   },
   {
     id: "svg", name: "Image Mapping", category: "Design", icon: "◎",

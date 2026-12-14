@@ -16,6 +16,7 @@ describe("tool catalog", () => {
       ["thumbnail", "Thumbnail Generator", "Video"],
       ["gif", "Video to GIF", "Video"],
       ["audio", "Audio Extractor", "Video"],
+      ["trim", "Video Trimmer", "Video"],
       ["svg", "Image Mapping", "Design"],
       ["svgopt", "SVG Optimizer", "Design"],
       ["palette", "Color Palette Extractor", "Design"],
@@ -40,7 +41,7 @@ describe("compatible", () => {
   it.each([
     { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["background", "base64", "compare", "converter", "crop", "favicon", "metadata", "palette", "picker", "renamer", "screenshot", "social", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
-    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "metadata", "renamer", "thumbnail", "vcompress", "video"] },
+    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "metadata", "renamer", "thumbnail", "trim", "vcompress", "video"] },
     { extensions: ["MP3", "wav", "aac", "m4a", "flac", "ogg", "opus", "wma"], ids: ["metadata", "renamer"] },
     { extensions: ["PDF"], ids: ["pdf", "pdfkit", "renamer"] },
     { extensions: ["JSON"], ids: ["diff", "json", "renamer"] },
@@ -97,6 +98,7 @@ describe("searchTools", () => {
     expect(searchTools("developer barcode", []).map(t => t.id)).toEqual(["qr"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
     expect(searchTools("snapshot mkv", []).map(t => t.id)).toEqual(["thumbnail"]);
+    expect(searchTools("split join mov", []).map(t => t.id)).toEqual(["trim"]);
     expect(searchTools("animated loop mov", []).map(t => t.id)).toEqual(["gif"]);
     expect(searchTools("sound mp3", []).map(t => t.id)).toEqual(["audio"]);
   });
@@ -107,7 +109,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audio", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "social", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
+      .toEqual(["text", "crop", "audio", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "social", "svgopt", "thumbnail", "vcompress", "video", "gif", "trim"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

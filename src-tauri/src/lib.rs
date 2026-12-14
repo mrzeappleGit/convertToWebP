@@ -8,6 +8,7 @@ mod variants;
 mod exports;
 mod metadata;
 mod media;
+mod trim;
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::process::{Command, Stdio};
@@ -1285,6 +1286,7 @@ pub fn run() {
             variants::variant_layout, variants::render_variant,
             media::media_info, media::preview_frame, media::save_frame,
             media::export_gif, media::gif_preview, media::extract_audio,
+            trim::join_ranges,
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
             exports::read_json,
             exports::read_utf8,

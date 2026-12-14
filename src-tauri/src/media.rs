@@ -54,10 +54,10 @@ pub(super) fn display_size<'a>(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaInfo {
-    duration: f64,
-    width: u32,
-    height: u32,
-    has_audio: bool,
+    pub(crate) duration: f64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) has_audio: bool,
 }
 
 impl From<VideoProbe> for MediaInfo {
@@ -71,7 +71,7 @@ impl From<VideoProbe> for MediaInfo {
     }
 }
 
-fn inspect(exe: &Path, path: &str) -> Result<MediaInfo, String> {
+pub(crate) fn inspect(exe: &Path, path: &str) -> Result<MediaInfo, String> {
     if !Path::new(path).is_file() {
         return Err("Choose an existing local video file.".into());
     }
@@ -288,9 +288,83 @@ impl GifOptions {
     }
 }
 
-fn stage(target: &Path) -> Result<NamedTempFile, String> {
+pub(crate) fn stage(target: &Path) -> Result<NamedTempFile, String> {
     NamedTempFile::new_in(target.parent().ok_or("Choose a destination.")?)
         .map_err(|e| e.to_string())
+}
+
+/// Encode to a private file with an explicit muxer (-f). The caller owns
+/// validation and publication. Never share a child handle between jobs.
+pub(crate) fn encode_job(
+    cmd: &mut Command,
+    output: &NamedTempFile,
+    task: &crate::jobs::Job,
+    seconds: f64,
+) -> Result<(), String> {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        process::Stdio,
+        thread,
+        time::Duration,
+    };
+
+    task.check()?;
+    let mut child = cmd
+        .args(["-progress", "pipe:1", "-nostats", "-v", "error", "-y"])
+        .arg(output.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to run FFmpeg: {e}"))?;
+    let stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let mut errors = Vec::new();
+    let status = thread::scope(|scope| {
+        // Drain both pipes even after a cancel. An encoder may stall without
+        // writing progress, so the owning thread polls independently.
+        scope.spawn(|| {
+            let _ = (&mut stderr).take(8192).read_to_end(&mut errors);
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+        });
+        scope.spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(us) = line
+                    .strip_prefix("out_time_us=")
+                    .and_then(|t| t.parse::<f64>().ok())
+                {
+                    if seconds > 0. && !task.cancelled() {
+                        task.progress((us / 1e6 / seconds).min(0.99));
+                    }
+                }
+            }
+        });
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status),
+                Ok(None) if !task.cancelled() => thread::sleep(Duration::from_millis(40)),
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(result
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "Canceled".into()));
+                }
+            }
+        }
+    })?;
+    task.check()?;
+    if !status.success()
+        || output
+            .as_file()
+            .metadata()
+            .map_err(|e| e.to_string())?
+            .len()
+            == 0
+    {
+        return Err(format!("Could not encode media. {}", diagnostic(&errors)));
+    }
+    Ok(())
 }
 
 fn encode(cmd: &mut Command, output: &NamedTempFile) -> Result<(), String> {

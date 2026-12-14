@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(28);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(29);
+  });
+
+  it("opens Video Trimmer from Video without exporting", async () => {
+    render(<App />);
+    click("Video");
+    click("Video Trimmer");
+    expect(await screen.findByRole("heading", { name: "Video Trimmer" })).toBeVisible();
+    expect(button("Open video")).toBeEnabled();
+    expect(button("Export MP4")).toBeDisabled();
   });
 
   it("opens Social Media Resizer from Images without exporting", async () => {
