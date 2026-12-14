@@ -146,6 +146,12 @@ fn palette(path: &Path, count: usize) -> Result<Vec<String>, Failure> {
             *histogram.entry([r, g, b]).or_default() += u64::from(alpha);
         }
     }
+    // A sparse image can have visible pixels between the sampled locations.
+    if histogram.is_empty() && samples < total {
+        if let Some(Rgba([r, g, b, alpha])) = art.pixels().find(|pixel| pixel[3] > 0) {
+            histogram.insert([*r, *g, *b], u64::from(*alpha));
+        }
+    }
     let colors: Vec<_> = histogram.into_iter().collect();
     let mut ranked = if colors.len() <= count {
         colors
@@ -407,6 +413,17 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(palette(&path, 5).unwrap(), ["#FF0000", "#0000FF"]);
         }
+    }
+
+    #[test]
+    fn palette_finds_visible_pixels_between_samples() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("sparse.png");
+        let mut input = RgbaImage::new(256, 128);
+        // The first stratum samples pixel 0, so the only visible pixel is missed.
+        input.put_pixel(1, 0, Rgba([21, 90, 214, 255]));
+        input.save(&path).unwrap();
+        assert_eq!(palette(&path, 5).unwrap(), ["#155AD6"]);
     }
 
     #[test]
