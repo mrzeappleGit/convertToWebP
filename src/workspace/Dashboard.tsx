@@ -1,8 +1,11 @@
 import { tools, type ToolId } from "./catalog";
+import { useSyncExternalStore } from "react";
+import { getWatches, subscribeWatches } from "../automation/watch";
 import type { useWorkspacePrefs } from "./preferences";
 import type { Page } from "./tabs";
 
 const icons = {
+  "Watch Folders": "M3 17V5h6l2 3h10v4M3 17h5m2 0q6-9 12 0-6 9-12 0Zm6 0h.1",
   "Workflow Builder": "M3 3h6v6H3zM15 15h6v6h-6zM9 6h6a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6",
   Queue: "M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5",
   "Brand Kits": "m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5v5",
@@ -95,6 +98,8 @@ type DashboardProps = {
 
 export function Dashboard({ page, prefs, setPrefs, visit, open, browse, reopen }: DashboardProps) {
   const isHome = page === "Home";
+  const watches = useSyncExternalStore(subscribeWatches, getWatches);
+  const active = watches.filter(w => !w.paused).length;
   const favorites = prefs.favorites.map(id => byId.get(id)!);
   const entries = isHome ? favorites.slice(0, 4) : page === "Favorites" ? favorites
     : tools.filter(tool => page === "All tools" || tool.category === page);
@@ -113,6 +118,10 @@ export function Dashboard({ page, prefs, setPrefs, visit, open, browse, reopen }
     <div className="ws-dashboard">
       <h1 tabIndex={-1}>{page === "Recent" ? "Recent files" : page}</h1>
       {isHome && <>
+        {watches.length > 0 && <div className="ws-heading">
+          <h2>Watch Folders · {active} active · {watches.length - active} paused</h2>
+          <button onClick={() => visit("Watch Folders")}>Manage watches <Icon name="next" size={14} /></button>
+        </div>}
         <div className="ws-drop">
           {waves}
           <span className="ws-icon"><Icon name="upload" size={23} /></span>

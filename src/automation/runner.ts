@@ -8,20 +8,21 @@ import { actions, checkModel, type NodeSpec } from "./actions";
 import { checkBrand, readFont, resolveKit, type BrandSnapshot } from "./brand";
 import { routes, selectEdges, validate, type FileFacts, type Graph, type Route } from "./graph";
 import type { Options } from "./options";
-import { captureSources, enqueueBatch, pendingLimit, type JobContext, type JobSpec, type SourceStamp } from "./queue";
+import { captureSources, submit, pendingLimit, type JobContext, type JobSpec, type SourceStamp } from "./queue";
 
-type Target = { target: string; root: string; number: number };
+type Target = { target: string; root: string; number: number; watch?: Options };
 type Operation = { kind: string } & Options;
-type Resources = { brands: BrandSnapshot[]; fonts: { name: string; hash: string }[] };
+export type Resources = { brands: BrandSnapshot[]; fonts: { name: string; hash: string }[] };
+type WatchRun = { sample: true; resources?: Resources } | (Resources & { sample: false; trees: Options; stamp: SourceStamp });
 type Compiled = { operation: Operation; resources: Resources };
 type Plan = Resources & { steps: Operation[]; route: Route; target?: Target; sources: SourceStamp[] };
 type Cached = { job: string; facts?: FileFacts; svg?: string; note?: string } | { skipped: string };
 type StepResult = { facts?: FileFacts; output?: string; retained?: string[]; removed?: string[]; skipped?: string };
 type PreviewItem = { path: string; branch: string; target: string; skipped: boolean; estimate?: string };
-export type RunPreview = { graph: Graph; items: PreviewItem[]; brands: BrandSnapshot[] };
+export type RunPreview = Resources & { graph: Graph; items: PreviewItem[] };
 const previews = new WeakMap<RunPreview, { current(): boolean; specs: JobSpec[] }>();
 
-async function compile(node: NodeSpec, resources: Resources, kits: Map<string, BrandSnapshot>): Promise<Operation> {
+async function compile(node: NodeSpec, resources: Resources, kits: Map<string, BrandSnapshot>, approved?: Resources): Promise<Operation> {
   const { kind } = node;
   switch (node.kind) {
     case "condition": return { kind, fact: node.settings.fact };
@@ -42,11 +43,16 @@ async function compile(node: NodeSpec, resources: Resources, kits: Map<string, B
     }
     case "watermark": {
       const { kitId, useLogo, text, font, color, marginX, marginY, anchor, scale, opacity } = node.settings;
-      if (kitId && !kits.has(kitId)) kits.set(kitId, await resolveKit(kitId));
+      if (kitId && !kits.has(kitId)) {
+        if (approved) throw Error("Missing approved kit. Preview this watch again.");
+        kits.set(kitId, await resolveKit(kitId));
+      }
       const kit = kits.get(kitId);
       if (kit) resources.brands.push(kit);
       if (useLogo && !kit?.logo) throw Error("Choose a brand kit with a logo.");
-      const face = useLogo ? undefined : await readFont(font);
+      const pinned = approved?.fonts.find(f => f.name === font);
+      if (approved && !useLogo && !pinned?.hash) throw Error("Missing approved font. Preview this watch again.");
+      const face = useLogo ? undefined : await readFont(font, pinned?.hash);
       if (face) resources.fonts.push(face);
       const mark = useLogo ? { kind: "logo", path: kit!.logo!.path, hash: kit!.logo!.hash }
         : { kind: "text", text, font, color: channels(color), hash: face?.hash };
@@ -194,7 +200,7 @@ async function approve(paths: string[]) {
   });
 }
 
-export async function previewRun(graph: Graph, paths: string[], label = "Workflow"): Promise<RunPreview> {
+export async function previewRun(graph: Graph, paths: string[], label = "Workflow", watch?: WatchRun): Promise<RunPreview> {
   const issues = validate(graph);
   if (issues.length) throw Error(issues.map(i => i.message).join(" "));
   const snapshot = structuredClone(graph);
@@ -202,7 +208,10 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
   if (!files.length) throw Error("Choose input files or a folder.");
   if (files.length > pendingLimit) throw Error("Split the batch into selections of up to 500 files.");
   const compiled = new Map<string, Compiled>();
-  const kits = new Map<string, BrandSnapshot>();
+  const approved = watch?.sample === false ? watch : undefined;
+  const resources = watch?.sample ? watch.resources : approved;
+  const kits = new Map(resources?.brands.map(kit => [kit.id, kit]));
+  if (approved && (files.length !== 1 || files[0] !== approved.stamp.path)) throw Error("Watch input changed.");
   const facts = new Map<string, FileFacts>();
   let pinned: SourceStamp[] | undefined;
   const branches = [];
@@ -218,14 +227,14 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
       }
       const { fact, operator, value } = node.settings;
       if (fact === "type") continue;
-      if (transformed) {
+      if (transformed || watch?.sample) {
         estimates.push(fact + " " + operator + " " + value + " → " + route.edges[i].port);
         continue;
       }
       // Pin before inspecting any bytes. The same stamps accompany the
       // resulting jobs, even when later branches add logo dependencies.
       if (!pinned) {
-        pinned = await approve(files);
+        pinned = approved ? [approved.stamp] : await approve(files);
         for (const stamp of pinned) facts.set(stamp.path, { bytes: Number(stamp.size) });
       }
       const needed = new Set(inputs.filter(path => facts.get(path)?.[fact] == null));
@@ -239,28 +248,30 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
     }
     if (!inputs.length) continue;
     const steps: Operation[] = [];
-    const resources: Resources = { brands: [], fonts: [] };
+    const branchResources: Resources = { brands: [], fonts: [] };
     for (const node of route.nodes.slice(1)) {
       let entry = compiled.get(node.id);
       if (!entry) {
         const assets: Resources = { brands: [], fonts: [] };
-        entry = { operation: await compile(node, assets, kits), resources: assets };
+        entry = { operation: await compile(node, assets, kits, resources), resources: assets };
         compiled.set(node.id, entry);
       }
       steps.push(entry.operation);
-      resources.brands.push(...entry.resources.brands);
-      resources.fonts.push(...entry.resources.fonts);
+      branchResources.brands.push(...entry.resources.brands);
+      branchResources.fonts.push(...entry.resources.fonts);
     }
-    branches.push({ route, inputs, steps, resources, estimate: estimates.join(", ") });
+    branches.push({ route, inputs, steps, resources: branchResources, estimate: estimates.join(", ") });
   }
   const brands = [...kits.values()];
+  const fonts = [...compiled.values()].flatMap(c => c.resources.fonts.map(({ name, hash }) => ({ name, hash })));
   // A type-only Skip needs no access to the file, even for a locked or
   // unsupported item in a mixed folder. Pin every potential worker input.
   const active = new Set(branches.flatMap(({ route, inputs, estimate }) =>
     route.nodes.at(-1)!.kind === "skip" && !estimate ? [] : inputs));
   const sources = pinned ? files : files.filter(path => active.has(path));
   const unique = [...new Set([...sources, ...brands.flatMap(kit => kit.logo ? [kit.logo.path] : [])])];
-  const stamps = pinned ? [...pinned, ...await approve(unique.slice(files.length))] : await approve(unique);
+  if (approved) pinned = [approved.stamp];
+  const stamps = watch?.sample ? [] : pinned ? [...pinned, ...await approve(unique.slice(files.length))] : await approve(unique);
   const specs: JobSpec[] = [];
   const items: PreviewItem[] = [];
   const reserved: Target[] = [];
@@ -270,16 +281,17 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
     const branch = terminal.kind === "export" ? terminal.settings.name : "Skip";
     const dependencies = [...new Set(resources.brands.flatMap(kit => kit.logo ? [kit.logo.path] : []))];
     const targets = terminal.kind === "export"
-      ? await invoke<Target[]>("workflow_targets", { paths: inputs, steps, reserved: [...reserved] }) : [];
+      ? await invoke<Target[]>("workflow_targets", { paths: inputs, steps, reserved: [...reserved], sample: watch?.sample }) : [];
     if (terminal.kind === "export" && targets?.length !== inputs.length) throw Error("Could not verify destinations.");
     reserved.push(...targets);
     const tool: ToolId = nodes.map(n => actions[n.kind].tool).filter(Boolean).at(-1) ?? "converter";
     const forks = nodes.filter(n => n.kind !== "input" && snapshot.edges.filter(e => e.from === n.id).length > 1);
     for (const [i, path] of inputs.entries()) {
       const target = targets[i];
+      if (target && approved) target.watch = approved.trees;
       const skipped = terminal.kind === "skip" && !estimate;
       items.push({ path, target: target?.target ?? "Skip", branch, skipped, estimate: estimate || undefined });
-      if (skipped) continue;
+      if (skipped || watch?.sample) continue;
       const sources = stamps.filter(s => s.path === path || dependencies.includes(s.path));
       const sharedSteps = forks.map(n => key(path, n));
       specs.push({ label, branch, path, dependencies, sources, target: target?.target ?? "Skip", tool, sharedSteps,
@@ -289,17 +301,21 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
   const order = (a: {path: string}, b: {path: string}) => files.indexOf(a.path) - files.indexOf(b.path);
   specs.sort(order);
   items.sort(order);
-  const preview = { graph: snapshot, items, brands: structuredClone(brands) };
+  const preview = { graph: snapshot, items, brands: structuredClone(brands), fonts };
+  // Example filenames never represent an executable approval.
+  if (watch?.sample) return preview;
   const fingerprint = JSON.stringify([snapshot, files, items, brands]);
   previews.set(preview, { specs, current: () => fingerprint === JSON.stringify([graph, [...new Set(paths)], items, brands])
     && fingerprint === JSON.stringify([preview.graph, files, preview.items, preview.brands]) });
   return preview;
 }
 
-export function runWorkflow(preview: RunPreview): string[] {
+export function runWorkflow(preview: RunPreview, onFailure?: (message: string) => void): string[] {
   const pending = previews.get(preview);
   if (!pending?.current()) throw Error("Preview the workflow again before running.");
-  const runs = pending.specs.length ? [enqueueBatch(pending.specs)] : [];
+  const runs = pending.specs.length ? [submit(pending.specs, {
+    settle: (_, outcome) => { if (outcome.error) onFailure?.(outcome.error); },
+  }).id] : [];
   previews.delete(preview);
   return runs;
 }

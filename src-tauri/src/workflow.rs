@@ -23,7 +23,7 @@ use tempfile::NamedTempFile;
 type Result<T> = std::result::Result<T, String>;
 const PHOTOS: &[&str] = &["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
 const VIDEO: &[&str] = &["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
-fn supported(ext: &str) -> bool {
+pub(crate) fn supported(ext: &str) -> bool {
     ext == "svg" || PHOTOS.contains(&ext) || VIDEO.contains(&ext) || AUDIO.contains(&ext)
 }
 
@@ -174,6 +174,8 @@ pub(crate) struct Target {
     target: PathBuf,
     root: PathBuf,
     number: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watch: Option<crate::watch::Trees>,
 }
 
 fn part(name: &str) -> bool {
@@ -538,11 +540,22 @@ fn check_media(exe: &Path, source: &Path, steps: &[Step]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn plan(
     paths: &[PathBuf],
     steps: &[Step],
     reserved: &mut HashSet<String>,
     exe: Option<&Path>,
+) -> Result<Vec<Target>> {
+    plan_targets(paths, steps, reserved, exe, false)
+}
+
+fn plan_targets(
+    paths: &[PathBuf],
+    steps: &[Step],
+    reserved: &mut HashSet<String>,
+    exe: Option<&Path>,
+    sample: bool,
 ) -> Result<Vec<Target>> {
     let Some((Step::Export { folder, .. }, middle)) = steps.split_last() else {
         return Err("Missing export.".into());
@@ -576,11 +589,18 @@ fn plan(
     paths
         .iter()
         .map(|source| {
-            let mut name = Stage::new(source)?.name;
+            let mut name = if sample {
+                source
+                    .file_name()
+                    .ok_or("Missing example filename.")?
+                    .into()
+            } else {
+                Stage::new(source)?.name
+            };
             for step in steps {
                 name = step.output_name(&name)?;
             }
-            if media_step || needs_probe(source, steps) {
+            if !sample && (media_step || needs_probe(source, steps)) {
                 check_media(ffmpeg(exe)?, source, steps)?;
             }
             for number in 1..=100_000 {
@@ -600,6 +620,7 @@ fn plan(
                     target,
                     root: resolved.clone(),
                     number,
+                    watch: None,
                 });
             }
             Err("Too many name collisions.".into())
@@ -621,6 +642,7 @@ pub(crate) async fn workflow_targets(
     paths: Vec<PathBuf>,
     steps: Vec<Step>,
     reserved: Option<Vec<Target>>,
+    sample: Option<bool>,
 ) -> Result<Vec<Target>> {
     spawn_blocking(move || {
         let exe = (steps.iter().any(Step::needs_media)
@@ -634,7 +656,13 @@ pub(crate) async fn workflow_targets(
                 Path::new(target.target.file_name().ok_or("Missing reserved name.")?),
             ));
         }
-        plan(&paths, &steps, &mut names, exe.as_deref())
+        plan_targets(
+            &paths,
+            &steps,
+            &mut names,
+            exe.as_deref(),
+            sample.unwrap_or(false),
+        )
     })
     .await
     .map_err(error)?
@@ -875,7 +903,17 @@ impl Stage {
                 {
                     return Err("Destination changed. Preview the workflow again.".into());
                 }
-                let mut file = NamedTempFile::new_in(folder).map_err(error)?;
+                let guard = || {
+                    target
+                        .watch
+                        .as_ref()
+                        .map(|w| w.guard(&self.source, folder))
+                        .transpose()
+                };
+                let mut file = {
+                    let _approval = guard()?;
+                    NamedTempFile::new_in(folder).map_err(error)?
+                };
                 let mut reader = fs::File::open(path).map_err(error)?;
                 // A media export can be several gigabytes. Check cancellation
                 // between chunks instead of blocking quit on the entire copy.
@@ -891,6 +929,7 @@ impl Stage {
                 if root(folder)? != target.root {
                     return Err("Destination changed. Preview again.".into());
                 }
+                let _approval = guard()?;
                 info.output = Some(job.publish(file, &expected)?);
                 return Ok(info);
             }
@@ -1058,6 +1097,58 @@ pub(crate) async fn workflow_step(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn watch_queued_export_cannot_enter_a_new_watch() {
+        use crate::watch::{watch_prepare, watch_stop, Trees};
+        let root = tempfile::tempdir().unwrap();
+        let input = root.path().join("input");
+        let output = root.path().join("approved");
+        let other = root.path().join("other");
+        for dir in [&input, &output, &other] {
+            fs::create_dir(dir).unwrap();
+        }
+        let source = input.join("fresh.png");
+        image::RgbImage::new(16, 9).save(&source).unwrap();
+        let steps: Vec<Step> = serde_json::from_value(json!([
+            {"kind":"export","folder":output,"name":"Copy"}
+        ]))
+        .unwrap();
+        let examples = plan_targets(
+            &[PathBuf::from("Example.png")],
+            &steps,
+            &mut HashSet::new(),
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(!examples[0].target.exists());
+        let mut target = targets(std::slice::from_ref(&source), &steps)
+            .unwrap()
+            .remove(0);
+        target.watch = Some(Trees::resolve(&input, std::slice::from_ref(&output)).unwrap());
+        let trees = Trees::resolve(&output, std::slice::from_ref(&other)).unwrap();
+        let job = Job::test("watch-approved-destination");
+        let mut stage = Stage::new(&source).unwrap();
+        tauri::async_runtime::block_on(watch_prepare(
+            "watch-two".into(),
+            Some("session-two".into()),
+            output.clone(),
+            vec![other],
+            vec!["png".into()],
+            Some(trees),
+        ))
+        .unwrap();
+        let result = stage.apply(&steps[0], &target, None, &job);
+        tauri::async_runtime::block_on(watch_stop("watch-two".into(), "session-two".into()));
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+        stage.apply(&steps[0], &target, None, &job).unwrap();
+        assert_eq!(
+            fs::read(&target.target).unwrap(),
+            fs::read(&source).unwrap()
+        );
+    }
 
     #[test]
     fn workflow_privacy_includes_explicit_skips_and_reports_only_verified_metadata() {

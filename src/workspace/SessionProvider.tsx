@@ -1,4 +1,5 @@
 import { cancelAll, getQueue, holdQueue, pauseQueue } from "../automation/queue";
+import { startWatches, stopWatches } from "../automation/watch";
 import { useCallback, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type PropsWithChildren } from "react";
 import { WorkspaceContext, ToolContext } from "./session";
 import { tools, type ToolId } from "./catalog";
@@ -68,6 +69,11 @@ function WorkDialog({ prompt, finish }: { prompt: Prompt; finish: (discard: bool
 }
 
 export function SessionProvider({ children }: PropsWithChildren) {
+  useLayoutEffect(() => {
+    if (!window.__TAURI_INTERNALS__) return;
+    void startWatches().catch(console.error);
+    return () => { void stopWatches().catch(console.error); };
+  }, []);
   const [colors] = useState(createColorTransfer);
   const [tabs, dispatch] = useReducer(changeTab, { opened: [], mru: [], active: null, page: "Home" });
   const [prefs, setPrefs] = useWorkspacePrefs();

@@ -18,7 +18,7 @@ pub(crate) struct SourceStamp {
 }
 
 #[cfg(windows)]
-fn identity(file: &File) -> std::io::Result<String> {
+pub(crate) fn identity(file: &File) -> std::io::Result<(String, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -28,20 +28,27 @@ fn identity(file: &File) -> std::io::Result<String> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(format!(
-        "{}:{}:{}",
-        info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+    Ok((
+        format!(
+            "{}:{}:{}",
+            info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+        ),
+        info.nNumberOfLinks.into(),
     ))
 }
 
 #[cfg(unix)]
-fn identity(file: &File) -> std::io::Result<String> {
+pub(crate) fn identity(file: &File) -> std::io::Result<(String, u64)> {
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata()?;
-    Ok(format!("{}:{}", meta.dev(), meta.ino()))
+    Ok((format!("{}:{}", meta.dev(), meta.ino()), meta.nlink()))
 }
 
 fn stamp(path: &Path) -> Result<SourceStamp, String> {
+    stamp_with_links(path).map(|(stamp, _)| stamp)
+}
+
+pub(crate) fn stamp_with_links(path: &Path) -> Result<(SourceStamp, u64), String> {
     let changed = || {
         format!(
             "Source changed or unavailable: {}. Start a fresh run.",
@@ -57,15 +64,19 @@ fn stamp(path: &Path) -> Result<SourceStamp, String> {
         .modified()
         .map_err(|_| changed())?
         .duration_since(std::time::UNIX_EPOCH);
-    Ok(SourceStamp {
-        path: path.to_string_lossy().into_owned(),
-        identity: identity(&file).map_err(|_| changed())?,
-        size: info.len().to_string(),
-        modified: match modified {
-            Ok(t) => t.as_nanos().to_string(),
-            Err(e) => format!("-{}", e.duration().as_nanos()),
+    let (identity, links) = identity(&file).map_err(|_| changed())?;
+    Ok((
+        SourceStamp {
+            path: path.to_string_lossy().into_owned(),
+            identity,
+            size: info.len().to_string(),
+            modified: match modified {
+                Ok(t) => t.as_nanos().to_string(),
+                Err(e) => format!("-{}", e.duration().as_nanos()),
+            },
         },
-    })
+        links,
+    ))
 }
 
 pub(crate) fn verify(sources: &[SourceStamp]) -> Result<(), String> {
