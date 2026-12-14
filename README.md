@@ -353,23 +353,27 @@ Open **Menu → Theme** to preview 12 dark and 8 light themes. Select a palette 
 | **Buttercup** | Amber + olive on buttercream |
 | **Porcelain** | Ink + steel blue on white |
 
-Theme selection persists across sessions.
+### Create a custom theme
+
+Choose **Menu → Theme → Create theme** to start from the active palette. Give it a unique name and use the color pickers or type hex values for the background, text, accent, secondary color and highlight. The preview updates as you work. CipherLoom derives the other surfaces automatically, checks text contrast against the background and warns about hard-to-read accents.
+
+Choose **Save and apply** to add the palette to **My themes**. Use **Edit** to rename, recolor or delete it. Canceling leaves the original alone. Deleting the active theme switches back to Synthetic Atelier.
 
 ## Settings
 
-The selected theme is saved to `%APPDATA%/mts-studios/CipherLoom/settings.json` (settings from Web Weaver Kit installs are migrated automatically).
+On Windows, the selected theme and custom palettes are saved to `%APPDATA%/mts-studios/CipherLoom/settings.json` and cached locally for startup. Settings from Web Weaver Kit installs are migrated automatically.
 
 Some tools also remember paths and options such as quality, codecs and renaming preferences in local storage. The new tools keep drafts and previews in memory only.
 
-## Auto-Updater
+## What’s new and updates
 
-The app checks GitHub releases on launch. When an update is available:
-- A green dot appears on the menu button
-- The About dialog shows the new version and release notes
-- On Windows, click "Install Update" to download and install automatically — the app restarts with the new version
-- On macOS/Linux, or for a release without a signature, "Release page ↗" opens the download page instead
+The offline **What’s new** popup appears once per installed version in each local profile. Reopen it from the menu to browse and launch the new tools, explore themes or try Workflow Builder.
 
-Automatic installs are signature-checked: the downloaded exe must match `CipherLoom.exe.sig` from the same release, signed with the key whose public half is `UPDATE_PUBKEY` in `src-tauri/src/lib.rs`. A missing or mismatched signature means nothing is installed.
+**Menu → About & updates** checks GitHub for a newer release. Startup checks are on by default. Turn off **Check for updates on startup** to check manually. A dot on the menu button indicates an available update. Open **Update Available** for the full notes, download size when available and installation options.
+
+On Windows, **Install Update** checks for pending work before downloading. You can cancel a download or retry after an error. CipherLoom verifies the downloaded executable against the release’s `CipherLoom.exe.sig` using the built-in public key before installing. A failed verification leaves the current version untouched.
+
+The Windows updater keeps a versioned `.bak` copy beside the executable and launches the replacement directly without a command window. If the new process cannot start, it attempts to restore the previous executable. On macOS, Linux or releases without a signed Windows binary, choose **Release page** to download manually.
 
 ## Tech Stack
 
@@ -435,6 +439,8 @@ To sign a local build: `npx tauri signer sign -f $HOME/.tauri/cipherloom.key src
 Losing the private key means installed copies can't auto-update to anything signed with a new key — users would need to download that release manually once.
 
 ### Releasing
+
+Update the offline highlights and tool list in `src/workspace/WhatsNew.tsx` for the new release. The popup uses the package version to decide when to appear.
 
 Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then merge to `master`. When every build passes and no `v<version>` release exists yet, CI publishes `CipherLoom v<version>` with `CipherLoom.exe`, `CipherLoom.exe.sig`, `CipherLoom-linux.zip` and `CipherLoom-macos.zip`, plus auto-generated notes (edit them on GitHub afterwards). It refuses to publish if the three versions disagree or the Windows signature is missing.
 

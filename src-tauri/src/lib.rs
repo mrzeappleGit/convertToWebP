@@ -18,16 +18,15 @@ mod metadata;
 mod media;
 mod trim;
 mod audio_convert;
+mod updates;
 use std::path::{Path, PathBuf};
 use std::fs;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::io::{BufRead, BufReader};
 use serde::{Deserialize, Serialize};
 use regex::Regex;
 use base64::Engine;
-use tauri::{Manager, Emitter};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+use tauri::Manager;
 
 // ── File picker commands ─────────────────────────────────────────
 
@@ -1128,199 +1127,13 @@ fn verify_update_signature(data: &[u8], sig_b64: &str, pubkey_b64: &str) -> Resu
     key.verify(data, &sig, false).map_err(|_| "Update signature doesn't match — not installing".to_string())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateInfo {
-    available: bool,
-    current_version: String,
-    latest_version: String,
-    download_url: String,
-    release_url: String,
-    release_notes: String,
-}
-
-fn parse_version(v: &str) -> Vec<u32> {
-    v.trim_start_matches('v').trim_start_matches('V')
-        .split('.').filter_map(|s| s.parse().ok()).collect()
-}
-
-fn version_gt(a: &str, b: &str) -> bool {
-    let va = parse_version(a);
-    let vb = parse_version(b);
-    for i in 0..va.len().max(vb.len()) {
-        let x = va.get(i).copied().unwrap_or(0);
-        let y = vb.get(i).copied().unwrap_or(0);
-        if x > y { return true; }
-        if x < y { return false; }
-    }
-    false
-}
-
-#[tauri::command]
-async fn check_for_updates() -> Result<UpdateInfo, String> {
-    let url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
-    let client = reqwest::Client::new();
-    let resp = client.get(&url)
-        .header("User-Agent", format!("CipherLoom/{}", CURRENT_VERSION))
-        .header("Accept", "application/vnd.github.v3+json")
-        .send().await
-        .map_err(|e| format!("Network error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("GitHub API returned {}", resp.status()));
-    }
-
-    let release: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let tag = release["tag_name"].as_str().unwrap_or("");
-    let notes = release["body"].as_str().unwrap_or("").to_string();
-    let release_url = release["html_url"].as_str().unwrap_or("").to_string();
-
-    if tag.is_empty() || !version_gt(tag, CURRENT_VERSION) {
-        return Ok(UpdateInfo {
-            available: false,
-            current_version: CURRENT_VERSION.to_string(),
-            latest_version: tag.to_string(),
-            download_url: String::new(),
-            release_url,
-            release_notes: String::new(),
-        });
-    }
-
-    // In-place install only works for the standalone Windows exe, and only when the
-    // release also carries its .sig; everything else gets an empty download_url and
-    // is sent to the release page.
-    let assets: Vec<&serde_json::Value> = release["assets"].as_array().into_iter().flatten().collect();
-    let dl_url = if cfg!(windows) && !UPDATE_PUBKEY.is_empty() {
-        assets.iter()
-            .filter_map(|a| Some((a["name"].as_str()?, a["browser_download_url"].as_str()?)))
-            .find(|(name, _)| name.to_lowercase().ends_with(".exe")
-                && assets.iter().any(|s| s["name"].as_str() == Some(&format!("{}.sig", name))))
-            .map(|(_, url)| url.to_string())
-            .unwrap_or_default()
-    } else {
-        String::new()
-    };
-
-    Ok(UpdateInfo {
-        available: true,
-        current_version: CURRENT_VERSION.to_string(),
-        latest_version: tag.to_string(),
-        download_url: dl_url,
-        release_url,
-        release_notes: notes,
-    })
-}
-
-// ── Self-updater (download + replace + restart) ──────────────────
-
-#[tauri::command]
-async fn download_and_install_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
-    if !cfg!(windows) || url.is_empty() || UPDATE_PUBKEY.is_empty() {
-        return Err("Automatic install isn't available here — download it from the release page.".into());
-    }
-
-    // Determine current exe path
-    let current_exe = std::env::current_exe().map_err(|e| format!("Cannot find exe: {}", e))?;
-    let exe_dir = current_exe.parent().ok_or("Cannot find exe directory")?;
-    let download_path = exe_dir.join("latest_update.exe");
-
-    // The signature is a small asset published next to the exe (see check_for_updates)
-    app.emit("update-progress", "Downloading update...").ok();
-    let client = reqwest::Client::new();
-    let sig_resp = client.get(format!("{}.sig", url))
-        .header("User-Agent", format!("CipherLoom/{}", CURRENT_VERSION))
-        .send().await
-        .map_err(|e| format!("Signature download failed: {}", e))?;
-    if !sig_resp.status().is_success() {
-        return Err(format!("Signature download failed: HTTP {}", sig_resp.status()));
-    }
-    let signature = sig_resp.text().await.map_err(|e| format!("Signature download failed: {}", e))?;
-
-    // Download the new exe
-    let resp = client.get(&url)
-        .header("User-Agent", format!("CipherLoom/{}", CURRENT_VERSION))
-        .send().await
-        .map_err(|e| format!("Download failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Download failed: HTTP {}", resp.status()));
-    }
-
-    let total = resp.content_length().unwrap_or(0);
-    let mut file = fs::File::create(&download_path).map_err(|e| format!("Cannot create file: {}", e))?;
-
-    let result: Result<(), String> = async {
-        use std::io::Write;
-        use futures_util::StreamExt;
-        let mut downloaded: u64 = 0;
-        let mut last_pct = u32::MAX;
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| format!("Download error: {}", e))?;
-            file.write_all(&chunk).map_err(|e| format!("Write error: {}", e))?;
-            downloaded += chunk.len() as u64;
-            if total > 0 {
-                let pct = (downloaded as f64 / total as f64 * 100.0) as u32;
-                if pct != last_pct {
-                    last_pct = pct;
-                    app.emit("update-progress", format!("Downloading... {}%", pct)).ok();
-                }
-            }
-        }
-        file.sync_all().map_err(|e| format!("Write error: {}", e))?;
-        if total > 0 && downloaded != total {
-            return Err(format!("Download incomplete ({} of {} bytes)", downloaded, total));
-        }
-        app.emit("update-progress", "Verifying signature...").ok();
-        // Verify the bytes on disk — exactly what the helper script will move into place
-        let data = fs::read(&download_path).map_err(|e| format!("Cannot read download: {}", e))?;
-        verify_update_signature(&data, &signature, UPDATE_PUBKEY)
-    }.await;
-    drop(file);
-    if let Err(e) = result {
-        fs::remove_file(&download_path).ok();
-        return Err(e);
-    }
-
-    app.emit("update-progress", "Restarting to finish the update...").ok();
-
-    // Write a helper script to replace the binary and restart
-    #[cfg(windows)]
-    {
-        let exe_name = current_exe.file_name().ok_or("Cannot get exe name")?.to_string_lossy().to_string();
-        let helper_path = exe_dir.join("update_helper.bat");
-        let script = format!(
-            "@echo off\r\ntimeout /t 2 /nobreak > NUL\r\n\
-            taskkill /IM \"{}\" /F > NUL 2>&1\r\n\
-            set retries=0\r\n:retry\r\n\
-            move /Y \"{}\" \"{}\" > NUL 2>&1\r\n\
-            if %errorlevel% EQU 0 goto success\r\n\
-            set /a retries+=1\r\nif %retries% GEQ 10 goto fail\r\n\
-            timeout /t 1 /nobreak > NUL\r\ngoto retry\r\n\
-            :success\r\ntimeout /t 1 /nobreak > NUL\r\nstart \"\" \"{}\"\r\ngoto cleanup\r\n\
-            :fail\r\ndel \"{}\" > NUL 2>&1\r\n\
-            :cleanup\r\n(goto) 2>nul & del \"%~f0\"\r\n",
-            exe_name, download_path.to_string_lossy(), current_exe.to_string_lossy(),
-            current_exe.to_string_lossy(), download_path.to_string_lossy(),
-        );
-        fs::write(&helper_path, &script).map_err(|e| format!("Cannot write helper: {}", e))?;
-        let flags = 0x08000000 | 0x00000008 | 0x00000200;
-        Command::new("cmd.exe")
-            .args(["/c", &helper_path.to_string_lossy()])
-            .creation_flags(flags)
-            .spawn()
-            .map_err(|e| format!("Cannot launch helper: {}", e))?;
-    }
-
-    app.exit(0);
-    Ok(())
-}
 
 // ── App entry ────────────────────────────────────────────────────
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(updates::DownloadState::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
@@ -1381,8 +1194,9 @@ pub fn run() {
             save_pdf_page_image,
             load_settings,
             save_settings,
-            check_for_updates,
-            download_and_install_update,
+            updates::check_for_updates,
+            updates::download_and_install_update,
+            updates::cancel_update_download,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

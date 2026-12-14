@@ -16,12 +16,16 @@ import { ThemePicker } from "./workspace/ThemePicker";
 import { InputChooserProvider } from "./workspace/InputChooser";
 import { useChooseInput } from "./workspace/chooser";
 import { InputProvider } from "./workspace/InputProvider";
-import { SessionProvider } from "./workspace/SessionProvider";
+import { Modal, SessionProvider } from "./workspace/SessionProvider";
 import { useDismissOnGoTo, useGuard, useWorkspace } from "./workspace/session";
 import { requestClose, subscribeClose, subscribeDrop, useDesktopEvent, watchSubscription } from "./workspace/desktop";
-import { THEMES, applyTheme } from "./themes";
+import { THEMES, applyTheme, type CustomTheme } from "./themes";
 import { useSettings } from "./useSettings";
-import { invoke } from "./invoke";
+import { WhatsNew } from "./workspace/WhatsNew";
+import { useUpdater } from "./workspace/useUpdater";
+import { UpdatePanel } from "./workspace/Updates";
+import "./styles/personalization.css";
+import "./styles/releases.css";
 
 import pkg from "../package.json";
 
@@ -59,15 +63,6 @@ const LICENSES = [
   { name: "Tauri", text: "Tauri is dual-licensed under MIT and Apache 2.0.\n\nCopyright (c) 2019-2025 Tauri Programme within The Commons Conservancy.", url: "https://github.com/nicolo-ribaudo/tauri/blob/dev/LICENSE_MIT" },
 ];
 
-interface UpdateInfo {
-  available: boolean;
-  currentVersion: string;
-  latestVersion: string;
-  downloadUrl: string;
-  releaseUrl: string;
-  releaseNotes: string;
-}
-
 async function openUrl(url: string) {
   try {
     if (window.__TAURI_INTERNALS__) {
@@ -75,6 +70,12 @@ async function openUrl(url: string) {
       await open(url);
     } else { window.open(url, "_blank"); }
   } catch { window.open(url, "_blank"); }
+}
+
+const seenKey = "cipherloom.whats-new.version";
+function shouldShowNews() {
+  try { return localStorage.getItem(seenKey) !== VERSION; }
+  catch { return true; }
 }
 
 function App() {
@@ -89,7 +90,7 @@ function App() {
 
 function Shell() {
   const guard = useGuard();
-  const { dispatch, canStartEntry, installing: updateInstalling, setInstalling: setUpdateInstalling } = useWorkspace();
+  const { dispatch, canStartEntry, installing: updateInstalling } = useWorkspace();
   const choose = useChooseInput();
   const [searchOpen, setSearchOpen] = useState(false);
   const mac = /Mac/.test(navigator.platform);
@@ -97,6 +98,13 @@ function Shell() {
   const [activeLabel, setActiveLabel] = useState("Home");
   const [menuOpen, setMenuOpen] = useState(false);
   const [themesOpen, setThemesOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(shouldShowNews);
+  useEffect(() => {
+    if (newsOpen) {
+      try { localStorage.setItem(seenKey, VERSION); }
+      catch { /* The tour can still be opened from the menu. */ }
+    }
+  }, [newsOpen]);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [licOpen, setLicOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(false);
@@ -106,19 +114,21 @@ function Shell() {
     setMenuOpen(false);
     setThemesOpen(false);
     setSearchOpen(false);
+    setNewsOpen(false);
     setAboutOpen(false);
     setLicOpen(false);
     setModelsOpen(false);
   });
 
-  // Update state
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [updateChecking, setUpdateChecking] = useState(false);
-  const [updateChecked, setUpdateChecked] = useState(false);
-  const [updateProgress, setUpdateProgress] = useState("");
-  const [updateError, setUpdateError] = useState("");
+  const updater = useUpdater();
+  const hasUpdate = updater.info?.available === true;
+  function openAbout() {
+    menuRef.current?.querySelector("button")?.focus();
+    setMenuOpen(false);
+    setAboutOpen(true);
+    void updater.check();
+  }
 
-  useDesktopEvent<string>("update-progress", setUpdateProgress);
   useDesktopEvent("quick-actions", showSearch);
   useEffect(() => watchSubscription(active => subscribeClose(async () => active() && await guard("quit"))), [guard]);
 
@@ -146,13 +156,7 @@ function Shell() {
   useEffect(() => watchSubscription(active => subscribeDrop(paths => { if (active()) drop(paths); })), []);
 
   // Apply theme from settings
-  useLayoutEffect(() => { applyTheme(settings.theme); }, [settings.theme]);
-
-  // Auto-check for updates on launch
-  useEffect(() => {
-    const timer = setTimeout(() => checkUpdates(true), 2000);
-    return () => clearTimeout(timer);
-  }, []);
+  useLayoutEffect(() => { applyTheme(settings.theme, settings.customThemes); }, [settings.theme, settings.customThemes]);
 
   // Close menu on outside click
   useEffect(() => {
@@ -166,25 +170,9 @@ function Shell() {
     return () => document.removeEventListener("mousedown", h);
   }, [menuOpen]);
 
-  const handleThemeChange = (id: string) => {
-    updateSettings({ theme: id });
+  const handleThemeChange = (id: string, customThemes: CustomTheme[] = settings.customThemes) => {
+    updateSettings({ theme: id, customThemes });
     setThemesOpen(false);
-  };
-
-  const checkUpdates = async (silent = false) => {
-    setUpdateChecking(true);
-    setUpdateError("");
-    try {
-      const info = await invoke<UpdateInfo>("check_for_updates");
-      if (info) {
-        setUpdateInfo(info);
-        setUpdateChecked(true);
-      }
-    } catch (e) {
-      if (!silent) setUpdateError(`Couldn't check for updates: ${e}`);
-    } finally {
-      setUpdateChecking(false);
-    }
   };
 
   // Window controls
@@ -194,7 +182,7 @@ function Shell() {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         await getCurrentWindow().minimize();
       }
-    } catch {}
+    } catch (error) { console.error(error); }
   };
   const windowToggleMaximize = async () => {
     try {
@@ -202,10 +190,8 @@ function Shell() {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         await getCurrentWindow().toggleMaximize();
       }
-    } catch {}
+    } catch (error) { console.error(error); }
   };
-
-  const hasUpdate = updateInfo?.available === true;
 
   const startDrag = async (e: React.MouseEvent) => {
     // Only drag from the titlebar background, not from buttons
@@ -215,7 +201,7 @@ function Shell() {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         await getCurrentWindow().startDragging();
       }
-    } catch {}
+    } catch (error) { console.error(error); }
   };
 
   return (
@@ -254,16 +240,23 @@ function Shell() {
               }}>
                 <span className="item-left">⚙ Theme</span>
                 <span className="item-right">
-                  <span>{THEMES.find(t => t.id === settings.theme)?.name}</span>
+                  <span className="theme-menu-name">{[...THEMES, ...settings.customThemes].find(t => t.id === settings.theme)?.name ?? THEMES[0].name}</span>
                   <Icon name="next" size={13} />
                 </span>
               </button>
               <div className="wwk-menu-sep" />
-              <button className="wwk-menu-item" onClick={() => { checkUpdates(); setMenuOpen(false); setAboutOpen(true); }}>
+              <button className="wwk-menu-item" aria-haspopup="dialog" onClick={() => {
+                menuRef.current?.querySelector("button")?.focus();
+                setMenuOpen(false);
+                setNewsOpen(true);
+              }}>
+                <span className="item-left"><Icon name="Favorites" size={15} /> What’s new</span>
+              </button>
+              <button className="wwk-menu-item" aria-haspopup="dialog" onClick={openAbout}>
                 <span className="item-left">
-                  {hasUpdate ? "🔔" : "ℹ"} {hasUpdate ? "Update Available" : "About"}
+                  {hasUpdate ? "🔔 Update Available" : "ℹ About & updates"}
                 </span>
-                {hasUpdate && <span style={{ color: "var(--primary)", fontSize: 11 }}>{updateInfo?.latestVersion}</span>}
+                {hasUpdate && <span style={{ color: "var(--primary)", fontSize: 11 }}>{updater.info?.latestVersion}</span>}
               </button>
               <button className="wwk-menu-item" onClick={() => { setModelsOpen(true); setMenuOpen(false); }}>
                 Optional models
@@ -293,126 +286,42 @@ function Shell() {
 
       <Workspace onTitle={setActiveLabel} />
       {searchOpen && <ToolSearch open={id => dispatch({ open: id })} onClose={() => setSearchOpen(false)} />}
-      {themesOpen && <ThemePicker current={settings.theme} onSelect={handleThemeChange} onClose={() => setThemesOpen(false)} />}
+      {themesOpen && <ThemePicker current={settings.theme} custom={settings.customThemes} onSelect={handleThemeChange} onClose={() => setThemesOpen(false)} />}
 
       {modelsOpen && <Suspense fallback={null}>
         <ModelManager onClose={() => setModelsOpen(false)} />
       </Suspense>}
 
-      {/* About / Update Dialog */}
+      {newsOpen && <WhatsNew close={() => setNewsOpen(false)} themes={() => setThemesOpen(true)} updates={openAbout} />}
+
       {aboutOpen && (
-        <div className="wwk-overlay" onClick={() => { if (!updateInstalling) setAboutOpen(false); }}>
-          <div role="dialog" aria-modal="true" aria-label="About CipherLoom" className="wwk-dialog" onClick={e => e.stopPropagation()}>
-            <div className="wwk-dialog-head">
-              <div className="row gap-3 center">
-                <div style={{
-                  width: 38, height: 38, display: "grid", placeItems: "center",
-                  background: "var(--primary-soft)", borderRadius: 9,
-                  border: "1px solid color-mix(in oklab, var(--primary) 30%, transparent)",
-                  color: "var(--primary)", fontSize: 18,
-                  boxShadow: "0 0 24px var(--primary-glow)",
-                }}><CipherLoomMark size={22} /></div>
-                <div>
-                  <div style={{ fontSize: 14, fontWeight: 600 }}>CipherLoom</div>
-                  <div className="dim mono tnum" style={{ fontSize: 11, marginTop: 2 }}>v{VERSION}</div>
-                </div>
-              </div>
-              <button className="wwk-iconbtn" disabled={updateInstalling} onClick={() => setAboutOpen(false)}>✕</button>
-            </div>
-            <div className="wwk-dialog-body">
-              <p style={{ margin: 0, color: "var(--text-muted)", fontSize: 12.5, lineHeight: 1.6 }}>
-                A small workshop of tools for designers and developers — convert and compress images,
-                batch-rename files, slice PDFs, transcode and shrink video to a target size, mangle
-                text, crop images, and trace SVG image maps.
-              </p>
-
-              {/* Update status */}
-              <div style={{
-                marginTop: 16, padding: "10px 12px", borderRadius: 8,
-                background: hasUpdate ? "var(--primary-soft)" : "var(--surface-1)",
-                border: `1px solid ${hasUpdate ? "color-mix(in oklab, var(--primary) 38%, transparent)" : "var(--border)"}`,
-              }}>
-                {updateChecking ? (
-                  <div className="dim" style={{ fontSize: 12 }}>Checking for updates…</div>
-                ) : hasUpdate ? (
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--primary)", marginBottom: 4 }}>
-                      Update available: {updateInfo!.latestVersion}
-                    </div>
-                    {updateInfo!.releaseNotes && (
-                      <div className="dim" style={{ fontSize: 11, lineHeight: 1.5, maxHeight: 80, overflow: "auto", marginBottom: 8 }}>
-                        {updateInfo!.releaseNotes.slice(0, 300)}
-                      </div>
-                    )}
-                    {updateInstalling ? (
-                      <div className="dim" style={{ fontSize: 12 }}>{updateProgress || "Starting update..."}</div>
-                    ) : (
-                      <>
-                        {updateError && <div style={{ fontSize: 12, color: "var(--error)", marginBottom: 8 }}>{updateError}</div>}
-                        <div className="row gap-3 center">
-                          {updateInfo!.downloadUrl && (
-                            <button className="wwk-btn primary sm" onClick={async () => {
-                              if (!await guard("install")) return;
-                              setUpdateInstalling(true);
-                              setUpdateError("");
-                              setUpdateProgress("Starting download...");
-                              try {
-                                await invoke("download_and_install_update", { url: updateInfo!.downloadUrl });
-                              } catch (e: any) {
-                                setUpdateError(`Update failed: ${e}`);
-                                setUpdateInstalling(false);
-                              }
-                            }}>
-                              ⬇ Install Update
-                            </button>
-                          )}
-                          {updateInfo!.releaseUrl && (
-                            <button className={`wwk-btn sm ${updateInfo!.downloadUrl ? "" : "primary"}`} onClick={() => openUrl(updateInfo!.releaseUrl)}>
-                              Release page ↗
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ) : updateChecked ? (
-                  <div className="row between center">
-                    <span className="dim" style={{ fontSize: 12 }}>You're on the latest version</span>
-                    <span className="wwk-dot ok" />
-                  </div>
-                ) : (
-                  <div className="row between center">
-                    {updateError && <span style={{ fontSize: 12, color: "var(--error)" }}>{updateError}</span>}
-                    <button className="wwk-btn sm" onClick={() => checkUpdates()}>{updateError ? "Retry" : "Check for updates"}</button>
-                  </div>
-                )}
-              </div>
-
-              <div style={{ marginTop: 14, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 11.5 }}>
-                <div className="row between" style={{ padding: "8px 10px", background: "var(--surface-1)", borderRadius: 6, border: "1px solid var(--border)" }}>
-                  <span className="dim">Runtime</span><span className="mono tnum">Tauri 2.11</span>
-                </div>
-                <div className="row between" style={{ padding: "8px 10px", background: "var(--surface-1)", borderRadius: 6, border: "1px solid var(--border)" }}>
-                  <span className="dim">FFmpeg</span><span className="mono tnum">bundled</span>
-                </div>
-              </div>
-              <div style={{ marginTop: 16, fontSize: 11 }}>
-                <span className="dim" style={{ cursor: "pointer" }} onClick={() => openUrl("https://www.matthewstevens.me")}>
-                  © 2025 Matthew Thomas Stevens Studios LLC
-                </span>
-              </div>
-              <div style={{ marginTop: 6 }}>
-                <span style={{ fontSize: 11, color: "var(--secondary)", cursor: "pointer" }}
-                  onClick={() => openUrl("https://github.com/mrzeappleGit/convertToWebP")}>
-                  GitHub Repository ↗
-                </span>
+        <Modal className="release-dialog about-dialog" aria-label="About CipherLoom"
+          onDismiss={() => { if (!updateInstalling) setAboutOpen(false); }}>
+          <div className="wwk-dialog-head">
+            <div className="row gap-3 center">
+              <CipherLoomMark size={30} />
+              <div>
+                <h2>CipherLoom</h2>
+                <span className="mono dim">v{VERSION}</span>
               </div>
             </div>
-            <div className="wwk-dialog-foot">
-              <button className="wwk-btn primary" disabled={updateInstalling} onClick={() => setAboutOpen(false)}>Done</button>
-            </div>
+            <button className="wwk-iconbtn" aria-label="Close About" disabled={updateInstalling} onClick={() => setAboutOpen(false)}>
+              <Icon name="close" />
+            </button>
           </div>
-        </div>
+          <div className="release-body">
+            <p>A workshop of tools for web developers, designers and content creators.</p>
+            <UpdatePanel updater={updater} openUrl={openUrl} />
+            <div className="about-links">
+              <span>Runtime · Tauri 2.11</span><span>FFmpeg · bundled</span>
+              <button className="release-link" onClick={() => openUrl("https://github.com/mrzeappleGit/convertToWebP")}>GitHub Repository ↗</button>
+            </div>
+            <button className="release-link" onClick={() => openUrl("https://www.matthewstevens.me")}>© 2025 Matthew Thomas Stevens Studios LLC</button>
+          </div>
+          <div className="wwk-dialog-foot">
+            <button className="wwk-btn primary" disabled={updateInstalling} onClick={() => setAboutOpen(false)}>Done</button>
+          </div>
+        </Modal>
       )}
 
       {/* Licenses */}
