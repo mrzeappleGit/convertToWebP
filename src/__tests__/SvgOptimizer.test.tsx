@@ -41,6 +41,24 @@ describe("SvgOptimizer · SVG Optimizer", () => {
   });
 
   it.each([
+    '<svg aria-describedby="info"><metadata id="info">Description</metadata></svg>',
+    '<svg aria-labelledby="title info"><title id="title">Name</title><metadata id="info"/></svg>',
+    '<svg><metadata><g id="info"/></metadata><use href="#info"/></svg>',
+    '<svg><path style="fill:url( &quot;#info&quot; )"/><metadata id="info"/></svg>',
+    '<svg><metadata id="info"/><path fill="url(&#9;#info )"/></svg>',
+  ])("refuses to remove referenced metadata in %s", async source => {
+    await expect(optimizeSvg(source, options)).rejects.toThrow(/referenced metadata/i);
+    const kept = await optimizeSvg(source, { ...options, removeMetadata: false });
+    expect(kept.svg).toContain('id="info"');
+  });
+
+  it("removes unreferenced metadata even if it has an ID", async () => {
+    const { svg } = await optimizeSvg('<svg><metadata id="info">Notes</metadata></svg>', options);
+    expect(svg).not.toContain("info");
+  });
+
+  it.each([
+    '<path fill="url(&#160;#paint)"/>', '<path style="fill:url(&#xA0;#paint)"/>',
     '<g><script>alert(1)</script></g>', '<metadata><script/></metadata>', '<rect onload="go()"/>',
     '<svg><foreignObject/></svg>', '<image href="data:image/svg+xml,hidden"/>',
     '<style>@import "https://bad";</style>', '<path style="fill:url(//bad)"/>',
