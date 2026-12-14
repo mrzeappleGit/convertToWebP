@@ -13,6 +13,7 @@ describe("tool catalog", () => {
       ["gif", "Video to GIF", "Video"],
       ["audio", "Audio Extractor", "Video"],
       ["svg", "Image Mapping", "Design"],
+      ["svgopt", "SVG Optimizer", "Design"],
       ["palette", "Color Palette Extractor", "Design"],
       ["gradient", "CSS Gradient Generator", "Design"],
       ["contrast", "Contrast Checker", "Design"],
@@ -37,7 +38,8 @@ describe("compatible", () => {
     { extensions: ["JSON"], ids: ["diff", "json", "renamer"] },
     { extensions: ["html", "htm", "CSS", "js", "mjs", "cjs", "SQL"], ids: ["code", "diff", "renamer"] },
     { extensions: ["txt", "md", "markdown", "CSV", "ts", "tsx", "jsx", "py", "rs"], ids: ["diff", "renamer"] },
-    { extensions: ["svg", "zip", "hex"], ids: ["renamer"] },
+    { extensions: ["SVG"], ids: ["renamer", "svgopt"] },
+    { extensions: ["zip", "hex"], ids: ["renamer"] },
   ])("routes $extensions by final extension", ({ extensions, ids }) => {
     for (const ext of extensions) {
       const path = `C:\\Files\\asset.v1.${ext}`;
@@ -75,6 +77,7 @@ describe("searchTools", () => {
     expect(searchTools("developer pretty print", []).map(t => t.id)).toEqual(["json"]);
     expect(searchTools("minify javascript", []).map(t => t.id)).toEqual(["code"]);
     expect(searchTools("compare markdown", []).map(t => t.id)).toEqual(["diff"]);
+    expect(searchTools("minify vector", []).map(t => t.id)).toEqual(["svgopt"]);
     expect(searchTools("developer data URL", []).map(t => t.id)).toEqual(["base64"]);
     expect(searchTools("developer barcode", []).map(t => t.id)).toEqual(["qr"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
@@ -89,7 +92,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "thumbnail", "vcompress", "video", "gif"]);
+      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

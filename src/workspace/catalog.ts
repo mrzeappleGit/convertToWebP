@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -89,6 +89,13 @@ export const tools: Tool[] = [
     keywords: ["trace", "vector", "polygon"],
     accepts: images,
     load: () => import("../components/SvgGenerator").then(m => ({ default: m.SvgGenerator })),
+  },
+  {
+    id: "svgopt", name: "SVG Optimizer", category: "Design", icon: "◇",
+    purpose: "Shrink local SVG artwork and compare previews.",
+    keywords: ["vector", "compress", "minify", "precision", "metadata"],
+    accepts: ["svg"],
+    load: () => import("../components/SvgOptimizer").then(m => ({ default: m.SvgOptimizer })),
   },
   {
     id: "palette", name: "Color Palette Extractor", category: "Design", icon: "◉",

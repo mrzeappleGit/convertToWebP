@@ -25,6 +25,7 @@
     "qrcode-generator": "^2.0.4",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
+    "saxes": "^6.0.0",
     "sql-formatter": "^15.10.0",
     "sqlite-parser": "^1.0.1",
     "terser": "^5.51.4"

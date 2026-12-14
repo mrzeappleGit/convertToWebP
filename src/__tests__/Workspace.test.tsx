@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(20);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(21);
+  });
+
+  it("opens SVG Optimizer from Design without starting a job", async () => {
+    render(<App />);
+    click("Design");
+    click("SVG Optimizer");
+    expect(await screen.findByRole("heading", { name: "SVG Optimizer" })).toBeVisible();
+    expect(button("Open SVG")).toBeEnabled();
+    expect(button("Optimize")).toBeDisabled();
   });
 
   it("opens Diff Checker from Developer with two empty drafts", async () => {
