@@ -125,7 +125,9 @@ export function Watermark() {
     if (!input) return;
     const logo = await read(input.path, true);
     if (token === revision.current) {
-      setBrand(undefined);
+      // A manual logo replaces only the image. Keep the approved text style
+      // and font fingerprints for a later switch back to Text.
+      setBrand(kit => kit && { ...kit, logo: null });
       edit({ logo, useLogo: true });
     }
   }
@@ -179,7 +181,7 @@ export function Watermark() {
         }
         update(index, { progress: 0 });
         try {
-          if (brand) await checkBrand(brand);
+          if (brand && (!draft.useLogo || brand.logo)) await checkBrand(brand);
           task.signal.throwIfAborted();
           const saved = await runCreative<string>("apply_watermark", {
             path, sourceHash: hash, settings: request.settings, target: targets[index],
@@ -218,10 +220,10 @@ export function Watermark() {
           edit({ color, font: face?.name ?? "", useLogo: !!kit.logo, logo: kit.logo ?? undefined });
         }} />
         {brand && <>
-          <span>{brand.name}</span>
+          <span>{brand.name}{draft.logo && !brand.logo && " · Text only"}</span>
           <button className="wwk-btn sm" disabled={busy} onClick={() => {
             setBrand(undefined);
-            edit({ font: "", logo: undefined, useLogo: false, color: initial.color });
+            edit({ font: "", color: initial.color, ...(brand.logo && { logo: undefined, useLogo: false }) });
           }}>Clear kit</button>
         </>}
       </div>

@@ -40,6 +40,7 @@ beforeEach(() => {
     }
     if (cmd === "brand_font") {
       if (missing === "font") throw Error("Missing font Verdana");
+      if (missing === "replaced font" && args?.hash === hash) throw Error("Font Verdana changed");
       return face;
     }
     if (cmd === "pick_file") return selected;
@@ -134,6 +135,35 @@ describe("BrandKits · Brand Kits", () => {
     click("Export PNGs");
     expect(await screen.findByText(/logo changed/i)).toBeVisible();
     expect(calls).not.toHaveBeenCalledWith("apply_watermark", expect.anything());
+  });
+
+  it("rechecks the kit font after choosing a manual logo and switching back to text", async () => {
+    render(<Watermark />);
+    click("Open image");
+    await screen.findByAltText("Watermark preview");
+    click("Brand kit");
+    fireEvent.click(await screen.findByRole("button", { name: "Studio" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply kit" }));
+    await screen.findByRole("button", { name: "Clear kit" });
+    selected = "manual.png";
+    click("Choose logo");
+    await screen.findByRole("button", { name: "manual.png" });
+    click("Text");
+    expect(screen.getByLabelText("Font")).toHaveValue("Verdana");
+    await screen.findByAltText("Watermark preview");
+    calls.mockClear();
+    missing = "replaced font";
+    click("Export PNGs");
+    await screen.findByText(/Font Verdana changed/);
+    expect(calls).toHaveBeenCalledWith("brand_font", { name: "Verdana", hash });
+    expect(calls).not.toHaveBeenCalledWith("apply_watermark", expect.anything());
+    click("manual.png");
+    await screen.findByAltText("Watermark preview");
+    click("Export PNGs");
+    await waitFor(() => expect(calls).toHaveBeenCalledWith("apply_watermark", expect.objectContaining({
+      settings: expect.objectContaining({ mark: { kind: "logo", path: "manual.png", hash } }),
+    })));
+    expect(calls).not.toHaveBeenCalledWith("brand_logo", expect.anything());
   });
 
   it("preserves manual settings when the replacement guard rejects the approved style", async () => {
