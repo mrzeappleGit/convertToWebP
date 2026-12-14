@@ -7,6 +7,7 @@ import { useSourcePath } from "../workspace/inputs";
 import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
 import { useDesktopEvent } from "../workspace/desktop";
+import { SendTo } from "../workspace/SendTo";
 
 const ALL_FORMATS = ["WebP", "PNG", "JPEG", "JPEGLI", "AVIF", "TIFF", "BMP", "GIF", "ICO"];
 
@@ -61,7 +62,7 @@ export function ImageConverter() {
   const [resizePercent, setResizePercent] = usePersistentState("cipherloom.converter.resizePercent", 75);
   const [progress, setProgress] = useState(0);
   const [running, setRunning] = useState(false);
-  const [stats, setStats] = useState("");
+  const [result, setResult] = useState<{ stats: string; paths: string[] } | { error: string } | null>(null);
   const [queueFiles, setQueueFiles] = useState<QueueFile[]>([]);
   const [pending, track] = usePending();
   useToolStatus(pending || running, false);
@@ -79,7 +80,7 @@ export function ImageConverter() {
     selected.current = true;
     setQueueFiles(queue);
     setSourcePath(input?.path ?? "");
-    setStats("");
+    setResult(null);
     setProgress(0);
   });
   const field = source.field(sourcePath);
@@ -119,7 +120,7 @@ export function ImageConverter() {
   const handleRun = async (input?: Input) => {
     const path = input?.path ?? sourcePath;
     if (!path || !destPath || busy || !sourceReady) return;
-    setRunning(true); setProgress(0); setStats("");
+    setRunning(true); setProgress(0); setResult(null);
     setQueueFiles(prev => prev.map(f => ({ ...f, status: "pending" as const })));
 
     try {
@@ -130,8 +131,8 @@ export function ImageConverter() {
       setQueueFiles(prev => prev.map(f => ({ ...f, status: "done" as const })));
       const saved = r.inputSizeBytes > 0 ? ((1 - r.outputSizeBytes / r.inputSizeBytes) * 100).toFixed(0) : "0";
       const files = r.filesProcessed === 1 ? "1 file" : `${r.filesProcessed} files`;
-      setStats(`${files} · saved ${saved}% (${formatSize(r.inputSizeBytes)} input)`);
-    } catch (e: any) { setStats(`Error: ${e}`); }
+      setResult({ stats: `${files} · saved ${saved}% (${formatSize(r.inputSizeBytes)} input)`, paths: r.outputPaths });
+    } catch (e) { setResult({ error: String(e) }); }
     finally { setRunning(false); }
   };
 
@@ -207,17 +208,17 @@ export function ImageConverter() {
         <div className="wwk-panel-pinned">
           <div className="row between center" style={{ marginBottom: 10 }}>
             <div style={{ fontSize: 11.5 }}>
-              {stats ? (
-                <span style={{ color: "var(--primary)" }}>{stats}</span>
-              ) : (
-                <span className="dim">Ready to convert</span>
-              )}
+              {!result ? <span className="dim">Ready to convert</span>
+                : "error" in result ? <div className="ws-save-error">Error: {result.error}</div>
+                : <span style={{ color: "var(--primary)" }}>{result.stats}</span>}
             </div>
             {progress > 0 && <span className="mono dim tnum">{progress}%</span>}
           </div>
           <div className="wwk-progress" style={{ marginBottom: 12 }}>
             <div className="wwk-progress-fill" style={{ width: `${progress}%` }} />
           </div>
+          {result && "paths" in result && source.draftPath === undefined &&
+            <SendTo source="converter" paths={result.paths} />}
           <button className="wwk-btn primary block lg" {...source.action(handleRun)}
             disabled={busy || !sourceReady || !destPath || (targetSizeBytes !== null && targetSizeBytes <= 0)}>
             ▶ {running ? "Converting…" : "Run"}

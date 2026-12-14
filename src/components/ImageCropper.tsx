@@ -5,6 +5,7 @@ import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
 import { decodeImage, useInputLoader } from "../workspace/inputs";
 import { useTool, useToolStatus } from "../workspace/session";
+import { SendTo } from "../workspace/SendTo";
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -36,7 +37,7 @@ export function ImageCropper() {
   const [format, setFormat] = usePersistentState("cipherloom.crop.format", "png");
   const [quality, setQuality] = usePersistentState("cipherloom.crop.quality", 90);
   const [saving, setSaving] = useState(false);
-  const [savedPath, setSavedPath] = useState("");
+  const [output, setOutput] = useState<{ path: string } | { error: string } | null>(null);
 
   // Crop rect in original image coordinates
   const [crop, setCrop] = useState<Rect | null>(null);
@@ -284,7 +285,7 @@ export function ImageCropper() {
     setImageLoaded(true);
     dragState.current = null;
     setImagePath(path);
-    setSavedPath("");
+    setOutput(null);
     const region = { x: 0, y: 0, w: img.width, h: img.height };
     setCrop(region);
     setSavedCrop(region);
@@ -299,7 +300,7 @@ export function ImageCropper() {
   const handleSave = async () => {
     if (!crop || !imageRef.current) return;
     setSaving(true);
-    setSavedPath("");
+    setOutput(null);
     try {
       // Render crop to offscreen canvas
       const off = document.createElement("canvas");
@@ -319,10 +320,10 @@ export function ImageCropper() {
       const result = await invoke<string>("save_base64_image", {
         data: b64, path: outPath, format, quality,
       });
-      setSavedPath(result);
+      setOutput({ path: result });
       setSavedCrop(crop);
-    } catch (e: any) {
-      setSavedPath(`Error: ${e}`);
+    } catch (e) {
+      setOutput({ error: String(e) });
     } finally {
       setSaving(false);
     }
@@ -440,11 +441,9 @@ export function ImageCropper() {
         </div>
 
         <div className="wwk-panel-pinned">
-          {savedPath && (
-            <div className="mono dim" style={{ fontSize: 11, marginBottom: 10, wordBreak: "break-all" }}>
-              {savedPath.startsWith("Error") ? <span style={{ color: "var(--error)" }}>{savedPath}</span> : <>Saved: {savedPath}</>}
-            </div>
-          )}
+          {output && "error" in output && <div className="mono ws-save-error">Error: {output.error}</div>}
+          {/* Edits create a new rectangle, even if they happen during a save. */}
+          {output && "path" in output && crop === savedCrop && <SendTo source="crop" paths={[output.path]} />}
           <div className="row gap-2">
             <button className="wwk-btn" onClick={() => {
               if (imageRef.current) setCrop({ x: 0, y: 0, w: imageRef.current.width, h: imageRef.current.height });

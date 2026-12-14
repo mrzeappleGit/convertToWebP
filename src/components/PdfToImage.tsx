@@ -6,6 +6,7 @@ import { usePersistentState } from "../useSettings";
 import { useSourcePath } from "../workspace/inputs";
 import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
+import { SendTo } from "../workspace/SendTo";
 import * as pdfjsLib from "pdfjs-dist";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.mjs", import.meta.url).toString();
@@ -41,7 +42,7 @@ export function PdfToImage() {
   const [fmt, setFmt] = usePersistentState("cipherloom.pdf.fmt", "WebP");
   const [quality, setQuality] = usePersistentState("cipherloom.pdf.quality", 85);
   const [margins, setMargins] = usePersistentState("cipherloom.pdf.margins", true);
-  const [output, setOutput] = useState("");
+  const [output, setOutput] = useState<{ path: string } | { error: string } | null>(null);
   const [converting, setConverting] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [pageCount, setPageCount] = useState(0);
@@ -63,7 +64,7 @@ export function PdfToImage() {
       setPageCount(0);
       setPage(1);
       setPreviewUrl(null);
-      setOutput("");
+      setOutput(null);
       return;
     }
     const { path } = input;
@@ -85,7 +86,7 @@ export function PdfToImage() {
     setPageCount(doc.numPages);
     setPage(1);
     setPreviewUrl(preview);
-    setOutput("");
+    setOutput(null);
     void dispose(previous);
   });
   const field = source.field(pdfPath);
@@ -95,21 +96,21 @@ export function PdfToImage() {
     const doc = docRef.current;
     if (!doc || busy) return;
     const next = Math.max(1, Math.min(pageCount, page + d));
+    setOutput(null);
     try {
       const url = await track(renderPage(doc, next));
       if (docRef.current !== doc) return;
       setPreviewUrl(url);
       setPage(next);
-      setOutput("");
     } catch (e) {
-      if (docRef.current === doc) setOutput(`Error: ${e}`);
+      if (docRef.current === doc) setOutput({ error: String(e) });
     }
   };
 
   const handleConvert = async (input?: Input) => {
     const path = input?.path ?? pdfPath;
     if (!path || !docRef.current || busy) return;
-    setConverting(true); setOutput("");
+    setConverting(true); setOutput(null);
     try {
       const pg = await docRef.current.getPage(input ? 1 : page);
       const vp = pg.getViewport({ scale: 150 / 72 });
@@ -120,8 +121,8 @@ export function PdfToImage() {
       await pg.render({ canvasContext: ctx, viewport: vp }).promise;
       const png64 = off.toDataURL("image/png").split(",")[1];
       const r = await invoke<string>("save_pdf_page_image", { pngBase64: png64, pdfPath: path, format: fmt.toLowerCase(), quality });
-      setOutput(r);
-    } catch (e: any) { setOutput(`Error: ${e}`); }
+      setOutput({ path: r });
+    } catch (e) { setOutput({ error: String(e) }); }
     finally { setConverting(false); }
   };
 
@@ -153,11 +154,8 @@ export function PdfToImage() {
           </Section>
         </div>
         <div className="wwk-panel-pinned">
-          {output && (
-            <div className="mono dim" style={{ fontSize: 11, marginBottom: 10, wordBreak: "break-all" }}>
-              {output.startsWith("Error") ? <span style={{ color: "var(--error)" }}>{output}</span> : <>Saved: {output}</>}
-            </div>
-          )}
+          {output && "error" in output && <div className="mono ws-save-error">Error: {output.error}</div>}
+          {output && "path" in output && source.draftPath === undefined && <SendTo source="pdf" paths={[output.path]} />}
           <button className="wwk-btn primary block lg" {...source.action(handleConvert)} disabled={busy || !field.value}>
             ⬇ {converting ? "Converting…" : "Convert PDF"}
           </button>

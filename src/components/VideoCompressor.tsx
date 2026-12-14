@@ -7,6 +7,7 @@ import { useSourcePath } from "../workspace/inputs";
 import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
 import { useDesktopEvent } from "../workspace/desktop";
+import { SendTo } from "../workspace/SendTo";
 
 const UNIT_BYTES: Record<string, number> = { MB: 1048576, GB: 1073741824 };
 
@@ -135,6 +136,7 @@ export function VideoCompressor() {
           )}
         </div>
         <div className="wwk-panel-pinned">
+          {result && source.draftPath === undefined && <SendTo source="vcompress" paths={[result.outputPath]} />}
           <button className="wwk-btn primary block lg" {...source.action(handleCompress)} disabled={!canRun}>
             🗜 {running ? "Compressing…" : "Compress"}
           </button>

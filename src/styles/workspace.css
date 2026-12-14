@@ -49,6 +49,11 @@
 .ws-pane[hidden] { display: none; }
 .ws-pane > [role="status"] { margin: auto; color: var(--text-muted); }
 .ws-pane .wwk-panel { min-width: 0; }
+.ws-send-to { align-items: center; margin-bottom: 10px; }
+.ws-send-to .wwk-input { min-width: 0; text-overflow: ellipsis; }
+.ws-send-to .mono { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.ws-save-error { color: var(--error); font-size: 11px; overflow-wrap: anywhere; max-height: 5em; overflow-y: auto; }
+.wwk-panel-pinned > .ws-save-error { margin-bottom: 10px; }
 .ws-pane .wwk-twocol { grid-template-columns: clamp(360px, 50%, 420px) minmax(0, 1fr); grid-template-rows: 1fr; }
 @media (max-width: 800px) {
   .ws-pane .wwk-twocol .wwk-panel + .wwk-panel { border-left: 1px solid var(--border); border-top: 0; }
