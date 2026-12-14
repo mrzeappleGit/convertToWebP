@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "./invoke";
+import { getStoredTheme } from "./themes";
 
 export interface AppSettings {
   theme: string;
@@ -85,7 +86,7 @@ export function usePersistentState<T>(key: string, initial: T) {
 }
 
 export function useSettings() {
-  const [settings, setSettingsState] = useState<AppSettings>(DEFAULTS);
+  const [settings, setSettingsState] = useState<AppSettings>(() => ({ ...DEFAULTS, theme: getStoredTheme() }));
   const [loaded, setLoaded] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 

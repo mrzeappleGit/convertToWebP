@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "CipherLoom",
+        "backgroundColor": "#0e1014",
         "width": 1200,
         "height": 700,
         "minWidth": 800,

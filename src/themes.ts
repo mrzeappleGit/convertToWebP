@@ -17,9 +17,14 @@ export function applyTheme(themeId: string) {
   } else {
     document.documentElement.setAttribute("data-theme", themeId);
   }
-  localStorage.setItem("wwk-theme", themeId);
+  try { localStorage.setItem("wwk-theme", themeId); } catch { /* Native settings still persist the theme. */ }
 }
 
 export function getStoredTheme(): string {
-  return localStorage.getItem("wwk-theme") || "atelier";
+  try {
+    const cached = localStorage.getItem("wwk-theme");
+    return THEMES.find(theme => theme.id === cached)?.id ?? "atelier";
+  } catch {
+    return "atelier";
+  }
 }
