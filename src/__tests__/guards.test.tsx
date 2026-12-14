@@ -76,6 +76,25 @@ it("prevents a repeated native quit, naming both hidden drafts once, and keeps b
   expect(screen.getByRole("tab", { name: "Image Mapping" })).toBeVisible();
 });
 
+it("protects the right Diff Checker draft on quit and update when the default left slot is clean", async () => {
+  render(<App />);
+  click("Developer");
+  click("Diff Checker");
+  fireEvent.change(await screen.findByLabelText("Right text"), { target: { value: "unsaved" } });
+  click("Go Home");
+  const quit = await nativeClose();
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("Diff Checker");
+  click("Keep editing");
+  await quit.pending;
+  expect(quit.preventDefault).toHaveBeenCalledOnce();
+  click("Menu");
+  click(/About|Update Available/);
+  fireEvent.click(await screen.findByText(/Install Update/));
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("Diff Checker");
+  click("Keep editing");
+  expect(invoke).not.toHaveBeenCalledWith("download_and_install_update", expect.anything());
+});
+
 it("tracks only a successful copy of this text and mode, including clipboard failure", async () => {
   render(<App />);
   click("Text");

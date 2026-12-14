@@ -42,12 +42,12 @@ export function useDismissOnGoTo(dismiss: () => void) {
   useLayoutEffect(() => onGoTo(dismiss), [onGoTo, dismiss]);
 }
 
-export function useToolStatus(busy: boolean, dirty: boolean) {
+export function useToolStatus(busy: boolean, dirty: boolean, replacingDirty?: () => boolean) {
   const id = useTool()?.id;
   const report = useContext(WorkspaceContext)?.report;
   useLayoutEffect(() => {
-    if (id && report) report(id, { busy, dirty });
-  }, [id, report, busy, dirty]);
+    if (id && report) report(id, { busy, dirty, replacingDirty });
+  }, [id, report, busy, dirty, replacingDirty]);
   useLayoutEffect(() => () => { if (id && report) report(id); }, [id, report]);
 }
 

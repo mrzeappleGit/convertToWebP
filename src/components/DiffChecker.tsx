@@ -75,7 +75,7 @@ export function DiffChecker() {
   const slot = useRef<Side>("left");
   const revision = useRef(0);
   const busy = working || pending;
-  useToolStatus(busy, drafts.left.dirty || drafts.right.dirty);
+  useToolStatus(busy, drafts.left.dirty || drafts.right.dirty, () => drafts[slot.current].dirty);
 
   useEffect(() => () => {
     job.current?.terminate();

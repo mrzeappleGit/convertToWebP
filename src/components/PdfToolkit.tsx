@@ -3,6 +3,7 @@ import { publishDocument, readDocument } from "../documents";
 import { inspect, useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
+import { splitPages } from "./pdfSelection";
 import type { PageRef, PdfRequest, PdfResult } from "./pdfEdit.worker";
 import { pickFile, savePath, ToolPanel } from "./ToolPanel";
 
@@ -44,26 +45,6 @@ async function renderPage(bytes: Uint8Array, row: Row, downsample: boolean): Pro
     await page.render({ canvasContext: canvas.getContext("2d")!, viewport }).promise;
     return { row, url: canvas.toDataURL() };
   } finally { await task.destroy(); }
-}
-
-function splitPages(selected: Row[], ranges: string) {
-  if (!selected.length) return [];
-  if (ranges.length > 4096) return [];
-  if (!ranges.trim()) return [selected];
-  const parts = ranges.split(",", 101);
-  if (parts.length > 100) return [];
-  const spans: [number, number][] = [];
-  let total = 0;
-  for (const range of parts) {
-    const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(range);
-    if (!match) return [];
-    const start = Number(match[1]), end = Number(match[2] ?? match[1]);
-    if (start < 1 || end < start || end > selected.length) return [];
-    total += end - start + 1;
-    if (total > 2000) return [];
-    spans.push([start - 1, end]);
-  }
-  return spans.map(([start, end]) => selected.slice(start, end));
 }
 
 export function PdfToolkit() {

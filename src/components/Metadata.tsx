@@ -77,7 +77,8 @@ export function Metadata() {
       </div>
       {source && !source.extension && <p className="tool-note">Read-only inspection</p>}
       {source?.extension && <>
-        <p className="tool-note">Cleanup removes metadata only. Faces, addresses and other visible details remain.</p>
+        <p className="tool-note">Faces, addresses and other visible details remain.
+          Removing an ICC color profile can change the image’s appearance.</p>
         {source.orientation > 1 && <label>
           <input type="checkbox" checked={normalize} disabled={busy}
             onChange={e => { reset(); setNormalize(e.target.checked); }} />
@@ -85,7 +86,7 @@ export function Metadata() {
         </label>}
         <div className="tool-row">
           <button className="wwk-btn primary" disabled={busy} onClick={save}>Save cleaned copy</button>
-          {!normalize && <span className="tool-note">Lossless · keeps visual orientation</span>}
+          {!normalize && <span className="tool-note">Lossless for pixel data · keeps visual orientation</span>}
         </div>
       </>}
     </section>

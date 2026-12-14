@@ -31,6 +31,13 @@ describe("DiffChecker · Diff Checker", () => {
     expect(row.right.filter(s => s.changed).map(s => s.text)).toEqual(["👩‍🎨", "é"]);
   });
 
+  it("marks a combining accent on a space when ignoring whitespace", () => {
+    const [row] = compareText("a \u0301 b", "a \u0300b", true);
+    expect(row.left.filter(s => s.changed)).toEqual([{ text: " \u0301", changed: true }]);
+    expect(row.right.filter(s => s.changed)).toEqual([{ text: " \u0300", changed: true }]);
+    expect(compareText("a \u0301", "a\u0301", true)[0].kind).toBe("changed");
+  });
+
   it("bounds large comparisons while allowing small changes in long drafts", () => {
     expect(() => compareText("x\n".repeat(3000), "y\n".repeat(3000), false)).toThrow(/smaller/i);
     expect(() => compareText("é".repeat(524289), "", false)).toThrow(/1 MiB/);
@@ -138,6 +145,24 @@ it.each(["inspect_input", "read_utf8"])("keeps both files and comparison on canc
   expect(field("Left")).toHaveValue("first");
   expect(field("Right")).toHaveValue("second");
   expect(screen.getByText("1 changed · 0 added · 0 removed")).toBeVisible();
+});
+
+it.each([["Left", "Right"], ["Right", "Left"]])("only asks to discard the pasted %s side when replacing it", async (dirty, clean) => {
+  vi.mocked(invoke).mockImplementation(async cmd => ({
+    pick_file: "next.txt", inspect_input: { path: "next.txt", kind: "file", hasImages: false }, read_utf8: "opened",
+  })[cmd]);
+  await openTool();
+  edit(dirty, "paste");
+  await act(async () => { click("Open " + clean.toLowerCase()); });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(field(clean)).toHaveValue("opened");
+  expect(field(dirty)).toHaveValue("paste");
+  click("Open " + dirty.toLowerCase());
+  await screen.findByRole("alertdialog");
+  click("Keep editing");
+  expect(field(dirty)).toHaveValue("paste");
+  click("Close Diff Checker");
+  expect(await screen.findByRole("alertdialog")).toHaveTextContent("Diff Checker");
 });
 
 it("protects each unsaved draft separately and never stores pasted text in history", async () => {

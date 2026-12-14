@@ -68,7 +68,11 @@ describe("Metadata · Metadata Inspector", () => {
     await openTool();
     const consent = await screen.findByLabelText(/re-encodes/);
     expect(consent).not.toBeChecked();
+    expect(screen.getByText(/lossless.*pixel data/i)).toBeVisible();
+    expect(screen.getByText(/ICC.*change.*appearance/i)).toBeVisible();
     fireEvent.click(consent);
+    expect(screen.queryByText(/lossless/i)).toBeNull();
+    expect(screen.getByText(/ICC.*change.*appearance/i)).toBeVisible();
     click("Save cleaned copy");
     await screen.findByText("Saved: clean (2).jpg");
     expect(invoke).toHaveBeenCalledWith("clean_photo", expect.objectContaining({ allowReencode: true }));

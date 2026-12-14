@@ -60,6 +60,19 @@ function* matches(a: string[], b: string[], budget: { cells: number }, inline = 
 }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const whitespace = /^\s+$/;
+
+function withoutWhitespace(text: string) {
+  if (!/\s/.test(text)) return text;
+  if (/^\p{ASCII}+$/u.test(text)) return text.replace(/\s+/g, "");
+  // A space can be the base of a combining mark. Keep that cluster intact
+  // both when aligning lines and when highlighting individual edits.
+  let key = "";
+  for (const { segment } of graphemes.segment(text)) {
+    if (!whitespace.test(segment)) key += segment;
+  }
+  return key;
+}
 
 function highlight(row: DiffRow, ignoreSpace: boolean, budget: { cells: number; spans: number }) {
   const left = row.left[0].text, right = row.right[0].text;
@@ -71,7 +84,7 @@ function highlight(row: DiffRow, ignoreSpace: boolean, budget: { cells: number; 
   }
   const a = split(left), b = split(right);
   function indices(chars: string[]) {
-    return chars.map((_, i) => i).filter(i => !ignoreSpace || !/\s/.test(chars[i]));
+    return chars.map((_, i) => i).filter(i => !ignoreSpace || !whitespace.test(chars[i]));
   }
   const ai = indices(a), bi = indices(b);
   const editsA = new Set(ai), editsB = new Set(bi);
@@ -99,7 +112,7 @@ function highlight(row: DiffRow, ignoreSpace: boolean, budget: { cells: number; 
 
 export function compareText(left: string, right: string, ignoreSpace: boolean): DiffRow[] {
   const a = lines(left), b = lines(right);
-  const keys = (values: string[]) => ignoreSpace ? values.map(s => s.replace(/\s+/g, "")) : values;
+  const keys = (values: string[]) => ignoreSpace ? values.map(withoutWhitespace) : values;
   const rows: DiffRow[] = [];
   const inlineBudget = { cells: 4000000, spans: 20000 };
   let i = 0, j = 0;

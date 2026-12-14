@@ -2,6 +2,7 @@ import {
   degrees, JpegEmbedder, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream,
   PDFObjectCopier, PDFPage, PDFPageLeaf, type PDFObject,
 } from "pdf-lib";
+import { maxFiles, maxPages } from "./pdfSelection";
 
 export type PageRef = { source: number; page: number; turns: number };
 export type PdfRequest = { inputs: Uint8Array[]; groups?: PageRef[][]; downsample?: boolean };
@@ -11,15 +12,19 @@ const limit = 64 * 1024 * 1024;
 
 // Every indirect object is inspected separately. Descend into direct dictionaries
 // too, including fields inside the catalog and signature values inside widgets.
-function checkSignatures(value: PDFObject) {
-  if (value instanceof PDFArray) value.asArray().forEach(checkSignatures);
+function checkFeatures(value: PDFObject, features: { forms: boolean; layers: boolean }) {
+  if (value instanceof PDFArray) value.asArray().forEach(item => checkFeatures(item, features));
   if (!(value instanceof PDFDict)) return;
   const type = value.lookup(name("Type"));
   if (type === name("Sig") || type === name("DocTimeStamp") || value.lookup(name("FT")) === name("Sig")
     || value.has(name("ByteRange")) || value.has(name("DocMDP"))) {
     throw Error("Signed PDFs and signature fields are unsupported. Open an unsigned copy.");
   }
-  value.values().forEach(checkSignatures);
+  if (type === name("OCG") || type === name("OCMD") || value.has(name("OCProperties")) || value.has(name("OC"))) {
+    features.layers = true;
+  }
+  if (value.has(name("FT")) || value.lookup(name("Subtype")) === name("Widget")) features.forms = true;
+  value.values().forEach(item => checkFeatures(item, features));
 }
 
 async function openPdf(bytes: Uint8Array) {
@@ -27,8 +32,18 @@ async function openPdf(bytes: Uint8Array) {
   if (doc.isEncrypted || doc.context.trailerInfo.Encrypt) {
     throw Error("Protected PDFs are unsupported. Open an unprotected copy.");
   }
+  const features = { forms: false, layers: false };
   for (const [, object] of doc.context.enumerateIndirectObjects()) {
-    checkSignatures(object instanceof PDFRawStream ? object.dict : object);
+    checkFeatures(object instanceof PDFRawStream ? object.dict : object, features);
+  }
+  if (features.layers) throw Error("PDF layers are unsupported. Export a flattened copy with the intended layers visible.");
+  const form = doc.catalog.lookup(name("AcroForm"));
+  const fields = form instanceof PDFDict && form.lookup(name("Fields"));
+  // Some writers leave an empty Fields array even when the last field is removed.
+  if (features.forms || (doc.catalog.has(name("AcroForm")) && (
+    !(form instanceof PDFDict) || form.has(name("XFA")) || !(fields instanceof PDFArray) || fields.size()
+  ))) {
+    throw Error("Interactive PDF forms are unsupported. Open a flattened copy.");
   }
   if (!doc.getPageCount()) throw Error("This PDF has no pages.");
   return doc;
@@ -113,9 +128,41 @@ async function compress(doc: PDFDocument, downsample: boolean) {
   }
 }
 
+// The copier retains entire resource dictionaries, including entries unused
+// by the selected page. Follow inherited and nested resources, even when two
+// different dictionaries alias the same graphics. Do not follow page links.
+function checkSharedGraphics(source: PDFDocument, included: Set<PDFObject>) {
+  if (!included.size || included.size === source.getPageCount()) return;
+  const selected = new Set<PDFObject>(), omitted = new Set<PDFObject>();
+  for (const { node, ref } of source.getPages()) {
+    const seen = included.has(ref) ? selected : omitted;
+    const other = seen === selected ? omitted : selected;
+    const pending: (PDFObject | undefined)[] = [node.Resources(), node.Annots(), node.Contents()];
+    while (pending.length) {
+      const item = source.context.lookup(pending.pop());
+      if (!item || seen.has(item) || item instanceof PDFPageLeaf) continue;
+      seen.add(item);
+      if (item instanceof PDFRawStream) {
+        const dict = item.dict;
+        const subtype = dict.lookup(name("Subtype"));
+        if (other.has(item) && (subtype === name("Image") || subtype === name("Form") ||
+          dict.lookup(PDFName.Type) === name("XObject") || dict.has(name("PatternType")) || dict.has(name("ShadingType")))) {
+          throw Error("This selection shares graphics resources with omitted pages. Include those pages together.");
+        }
+        pending.push(dict);
+      } else if (item instanceof PDFDict) {
+        for (const value of item.values()) pending.push(value);
+      } else if (item instanceof PDFArray) {
+        for (const value of item.asArray()) pending.push(value);
+      }
+    }
+  }
+}
+
 function copySelected(source: PDFDocument, output: PDFDocument, indices: number[]) {
   const selected = indices.map(index => source.getPage(index));
   const included = new Set<PDFObject>(selected.map(page => page.ref));
+  checkSharedGraphics(source, included);
   const restore: (() => void)[] = [];
   try {
     // Disable local destinations outside this split. Keep the annotation's
@@ -150,6 +197,9 @@ function copySelected(source: PDFDocument, output: PDFDocument, indices: number[
 }
 
 export async function writePdf(inputs: Uint8Array[], groups: PageRef[][], downsample: boolean): Promise<Uint8Array[]> {
+  if (groups.length > maxFiles || groups.reduce((n, group) => n + group.length, 0) > maxPages) {
+    throw Error("Export up to 100 files and 2,000 pages total.");
+  }
   if (!groups.length || groups.some(group => !group.length)) throw Error("Select at least one page per output.");
   const sources = await Promise.all(inputs.map(openPdf));
   const outputs: Uint8Array[] = [];

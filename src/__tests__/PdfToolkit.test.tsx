@@ -4,6 +4,7 @@ import { degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "
 import App from "../App";
 import { invoke } from "../invoke";
 import { processPdf, writePdf } from "../components/pdfEdit.worker";
+import { splitPages } from "../components/pdfSelection";
 
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 vi.mock("pdfjs-dist", () => ({
@@ -91,6 +92,28 @@ describe("PdfToolkit · PDF Toolkit", () => {
     await expect(writePdf([await pdf.save()], [[first]], false)).rejects.toThrow(/omitted page/i);
   });
 
+  it("blocks partial exports that would copy an image only drawn on the omitted page", async () => {
+    const pdf = await fixture("ABC");
+    const [a, b] = pdf.getPages();
+    const image = pdf.context.register(pdf.context.stream(new Uint8Array([47, 98, 233]), {
+      Type: "XObject", Subtype: "Image", ColorSpace: "DeviceRGB", BitsPerComponent: 8, Width: 1, Height: 1,
+    }));
+    const shared = pdf.context.register(pdf.context.obj({ OnlyOnB: image }));
+    for (const page of [a, b]) page.node.Resources()!.set(PDFName.of("XObject"), shared);
+    b.node.addContentStream(pdf.context.register(pdf.context.stream("q /OnlyOnB Do Q")));
+    const inputs = [await pdf.save()];
+    const second = { ...first, page: 1 };
+    await expect(writePdf(inputs, [[first]], false)).rejects.toThrow(/shared|share.*resource/i);
+    await expect(writePdf(inputs, [[first, second], [first]], true)).rejects.toThrow(/shared|share.*resource/i);
+    const [both, separate] = await writePdf(inputs, [[first, second], [{ ...first, page: 2 }]], false);
+    for (const [bytes, count] of [[both, 1], [separate, 0]] as const) {
+      const copy = await PDFDocument.load(bytes);
+      expect(copy.context.enumerateIndirectObjects().filter(([, object]) =>
+        object instanceof PDFRawStream && object.dict.lookup(PDFName.of("Subtype")) === PDFName.of("Image"),
+      )).toHaveLength(count);
+    }
+  });
+
   it("only reduces the embedded RGB image with explicit consent", async () => {
     const pdf = await fixture("A");
     const data = Uint8Array.from({ length: 1024 * 512 * 3 }, (_, i) => (i * i >> 7) % 251);
@@ -120,6 +143,44 @@ describe("PdfToolkit · PDF Toolkit", () => {
       const inputs = [await pdf.save()];
       await expect(processPdf({ inputs })).rejects.toThrow(warning);
       await expect(writePdf(inputs, [[first]], false)).rejects.toThrow(warning);
+    }
+  });
+
+  it.each(["layers", "form", "XFA", "widget"])("rejects unsupported %s on inspection and export", async feature => {
+    const pdf = await fixture("A");
+    const page = pdf.getPage(0);
+    if (feature === "layers") {
+      const layer = pdf.context.register(pdf.context.obj({ Type: "OCG" }));
+      pdf.catalog.set(PDFName.of("OCProperties"), pdf.context.obj({ OCGs: [layer], D: { OFF: [layer] } }));
+      page.node.Resources()!.set(PDFName.of("Properties"), pdf.context.obj({ Hidden: layer }));
+      page.node.addContentStream(pdf.context.register(pdf.context.stream("/OC /Hidden BDC 0 0 50 50 re f EMC")));
+    } else if (feature === "form") {
+      pdf.getForm().createTextField("name").addToPage(page);
+    } else if (feature === "XFA") {
+      pdf.catalog.set(PDFName.of("AcroForm"), pdf.context.obj({ Fields: [], XFA: [] }));
+    } else {
+      page.node.set(PDFName.Annots, pdf.context.obj([{ Subtype: "Widget", Rect: [0, 0, 5, 5] }]));
+    }
+    const inputs = [await pdf.save({ updateFieldAppearances: false })];
+    const warning = feature === "layers" ? /layer/i : /form/i;
+    await expect(processPdf({ inputs })).rejects.toThrow(warning);
+    await expect(writePdf(inputs, [[first]], false)).rejects.toThrow(warning);
+  });
+
+  it("allows an empty AcroForm without fields or XFA", async () => {
+    const pdf = await fixture("A");
+    pdf.catalog.set(PDFName.of("AcroForm"), pdf.context.obj({ Fields: [] }));
+    const inputs = [await pdf.save()];
+    expect((await processPdf({ inputs })).count).toBe(1);
+    expect(await writePdf(inputs, [[first]], false)).toHaveLength(1);
+  });
+
+  it("caps blank ranges and rejects excessive totals at the worker boundary before reading files", async () => {
+    const pages = Array(2000).fill(first);
+    expect(splitPages(pages, "")[0]).toHaveLength(2000);
+    expect.soft(splitPages([...pages, first], "  ").length).toBe(0);
+    for (const groups of [[pages, [first]], [[...pages, first]], Array(101).fill([first])]) {
+      await expect.soft(processPdf({ inputs: [], groups })).rejects.toThrow(/2,000|100 files/);
     }
   });
 

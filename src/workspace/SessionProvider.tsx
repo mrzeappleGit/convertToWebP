@@ -114,7 +114,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const attempt = useCallback((action: Action, id?: ToolId) => {
     if (installLock.current || pending.current) return false;
     const target = action === "quit" || action === "install" ? undefined : id;
-    const work = checkWork(statuses.current, transfers.current, target);
+    const work = checkWork(statuses.current, transfers.current, action, target);
     if (!work) return true;
     setPrompt({ action, ...work });
     if (work.busy) {
@@ -124,7 +124,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     }
     return new Promise<boolean>(done => {
       pending.current = { resolve: approved => {
-        const now = checkWork(statuses.current, transfers.current, target);
+        const now = checkWork(statuses.current, transfers.current, action, target);
         done(approved && !now?.busy && !now?.ids.some(key => !work.ids.includes(key)));
       } };
     });
