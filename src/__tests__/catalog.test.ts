@@ -9,6 +9,7 @@ describe("tool catalog", () => {
       ["favicon", "Favicon Generator", "Images"],
       ["video", "Video Converter", "Video"],
       ["vcompress", "Video Compressor", "Video"],
+      ["thumbnail", "Thumbnail Generator", "Video"],
       ["svg", "Image Mapping", "Design"],
       ["palette", "Color Palette Extractor", "Design"],
       ["gradient", "CSS Gradient Generator", "Design"],
@@ -27,7 +28,7 @@ describe("compatible", () => {
   it.each([
     { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "converter", "crop", "favicon", "palette", "renamer", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
-    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["renamer", "vcompress", "video"] },
+    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["renamer", "thumbnail", "vcompress", "video"] },
     { extensions: ["PDF"], ids: ["pdf", "renamer"] },
     { extensions: ["JSON"], ids: ["json", "renamer"] },
     { extensions: ["txt", "svg", "zip", "css", "hex"], ids: ["renamer"] },
@@ -69,6 +70,7 @@ describe("searchTools", () => {
     expect(searchTools("developer data URL", []).map(t => t.id)).toEqual(["base64"]);
     expect(searchTools("developer barcode", []).map(t => t.id)).toEqual(["qr"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
+    expect(searchTools("snapshot mkv", []).map(t => t.id)).toEqual(["thumbnail"]);
   });
 
   it("combines words across category, purpose and formats", () => {
@@ -77,7 +79,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "base64", "palette", "contrast", "gradient", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "vcompress", "video"]);
+      .toEqual(["text", "crop", "base64", "palette", "contrast", "gradient", "favicon", "renamer", "converter", "svg", "json", "pdf", "qr", "thumbnail", "vcompress", "video"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

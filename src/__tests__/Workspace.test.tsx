@@ -43,7 +43,7 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(15);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(16);
   });
 
   it("keeps a single instance and retains text while hidden", async () => {

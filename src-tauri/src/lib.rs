@@ -1,5 +1,6 @@
 mod assets;
 mod exports;
+mod media;
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::process::{Command, Stdio};
@@ -717,17 +718,17 @@ struct VideoProbe {
     width: u32,
     height: u32,
     has_audio: bool,
+    display_width: u32,
+    display_height: u32,
 }
 
 /// Read duration, dimensions and audio presence by parsing `ffmpeg -i` output.
 /// (ffprobe is not bundled, but ffmpeg prints the same stream info to stderr.)
 fn probe_video(ffmpeg: &Path, source: &str) -> Result<VideoProbe, String> {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-i", source])
+    let mut cmd = media::ffmpeg_command(ffmpeg);
+    cmd.args(["-i", source])
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    { cmd.creation_flags(0x08000000); } // CREATE_NO_WINDOW
     // ffmpeg exits non-zero here (no output file given) — only the stderr matters
     let out = cmd.output().map_err(|e| format!("Failed to run FFmpeg: {}", e))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -748,7 +749,10 @@ fn parse_probe_output(stderr: &str) -> Result<VideoProbe, String> {
     let mut width = 0u32;
     let mut height = 0u32;
     let dim_re = Regex::new(r"(\d{2,5})x(\d{2,5})").unwrap();
-    for line in stderr.lines() {
+    let mut lines = stderr.lines();
+    let mut display_width = 0;
+    let mut display_height = 0;
+    while let Some(line) = lines.next() {
         // Embedded cover art (mp3/m4a "attached pic") is not a real video stream
         if line.contains("Video:") && !line.contains("attached pic") {
             for c in dim_re.captures_iter(line) {
@@ -757,6 +761,7 @@ fn parse_probe_output(stderr: &str) -> Result<VideoProbe, String> {
                 if w >= 16 && hh >= 16 {
                     width = w;
                     height = hh;
+                    (display_width, display_height) = media::display_size(w, hh, line, lines.by_ref());
                     break;
                 }
             }
@@ -767,7 +772,7 @@ fn parse_probe_output(stderr: &str) -> Result<VideoProbe, String> {
         return Err("No video stream found in this file".into());
     }
     let has_audio = stderr.lines().any(|l| l.contains("Audio:"));
-    Ok(VideoProbe { duration_secs, width, height, has_audio })
+    Ok(VideoProbe { duration_secs, width, height, has_audio, display_width, display_height })
 }
 
 /// Highest resolution that still looks reasonable at the given video bitrate.
@@ -963,7 +968,7 @@ fn find_ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         }
     }
     // Fall back to PATH (ffmpeg is commonly installed on Linux/macOS)
-    if Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
+    if media::ffmpeg_command(Path::new("ffmpeg")).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
         return Ok(PathBuf::from("ffmpeg"));
     }
     Err("FFmpeg not found. Install ffmpeg to your PATH or place it next to the application.".into())
@@ -1266,6 +1271,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            media::media_info, media::preview_frame, media::save_frame,
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
             exports::read_json,
             assets::encode_raster, assets::decode_raster, assets::save_raster,

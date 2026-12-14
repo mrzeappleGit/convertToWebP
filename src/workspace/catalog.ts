@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -59,6 +59,13 @@ export const tools: Tool[] = [
     keywords: ["shrink", "smaller", "quality"],
     accepts: videos,
     load: () => import("../components/VideoCompressor").then(m => ({ default: m.VideoCompressor })),
+  },
+  {
+    id: "thumbnail", name: "Thumbnail Generator", category: "Video", icon: "▧",
+    purpose: "Capture a video frame as a full-resolution PNG or JPEG.",
+    keywords: ["snapshot", "screenshot", "still", "poster", "scrub", "jpg"],
+    accepts: videos,
+    load: () => import("../components/Thumbnail").then(m => ({ default: m.Thumbnail })),
   },
   {
     id: "svg", name: "Image Mapping", category: "Design", icon: "◎",
