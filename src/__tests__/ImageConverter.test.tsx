@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { ImageConverter } from "../components/ImageConverter";
 import { invoke } from "../invoke";
 
@@ -115,5 +115,28 @@ describe("ImageConverter", () => {
   it("shows progress bar", () => {
     const { container } = render(<ImageConverter />);
     expect(container.querySelector(".wwk-progress")).toBeInTheDocument();
+  });
+
+  it("waits for a restored queue before Run, and clears the queue when the path is erased", async () => {
+    localStorage.setItem("cipherloom.converter.sourcePath", JSON.stringify("saved.jpg"));
+    localStorage.setItem("cipherloom.converter.destPath", JSON.stringify("out"));
+    let finish!: () => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve([{ name: "saved.jpg", size: 200 }]);
+    }));
+    render(<ImageConverter />);
+    const run = screen.getByRole("button", { name: /Run/ });
+    const field = screen.getByPlaceholderText(/Drop a folder/);
+    expect(run).toBeDisabled();
+    expect(field).toBeEnabled();
+    await act(async () => { finish(); });
+    expect(screen.getByText("saved.jpg")).toBeVisible();
+    expect(run).toBeEnabled();
+    fireEvent.change(field, { target: { value: "" } });
+    await act(async () => { fireEvent.blur(field); });
+    expect(screen.queryByText("saved.jpg")).toBeNull();
+    expect(field).toHaveValue("");
+    expect(localStorage.getItem("cipherloom.converter.sourcePath")).toBe(JSON.stringify(""));
+    expect(run).toBeDisabled();
   });
 });

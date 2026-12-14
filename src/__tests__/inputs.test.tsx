@@ -182,6 +182,37 @@ it("clears conflicting renamer paths and the old preview in both directions", as
   expect(single).toHaveValue("");
 });
 
+it("rejects mismatched typed renamer sources before they can change history or rename any files", async () => {
+  const { request, recent } = setup();
+  await request("renamer", file("old.txt"));
+  const previous = recent();
+  vi.mocked(invoke).mockResolvedValueOnce({ path: "whole-folder", kind: "folder", hasImages: false });
+  type(screen.getByPlaceholderText(/Or a single/), "whole-folder");
+  await act(async () => { click(/Rename Files/); });
+  expect(calls("execute_rename")).toHaveLength(0);
+  expect(screen.getByRole("alert")).toHaveTextContent(/single file/i);
+  expect(recent()).toEqual(previous);
+  type(screen.getByPlaceholderText(/Folder path/), "other.txt");
+  await act(async () => { click(/Rename Files/); });
+  expect(calls("execute_rename")).toHaveLength(0);
+  expect(screen.getByRole("alert")).toHaveTextContent(/folder/i);
+  expect(recent()).toEqual(previous);
+});
+
+it("clears the video source on Enter without inspecting or recording a blank path", async () => {
+  const { request, recent } = setup();
+  await request("video", file("old.mp4"));
+  const previous = recent();
+  const field = screen.getByPlaceholderText(/Select a video/);
+  type(field, "");
+  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+  expect(field).toHaveValue("");
+  expect(localStorage.getItem("cipherloom.video.src")).toBe(JSON.stringify(""));
+  expect(screen.getByRole("button", { name: /Convert$/ })).toBeDisabled();
+  expect(calls("inspect_input")).toHaveLength(0);
+  expect(recent()).toEqual(previous);
+});
+
 it("commits the typed path once on a direct Convert click and never runs stale input", async () => {
   const { request, recent } = setup();
   await request("video", file("old.mp4"));
@@ -227,6 +258,7 @@ it("joins an in-flight blur commit when Run is clicked, without converting the o
 
 it("ignores late restored queues and retains the last explicit queue on failure", async () => {
   localStorage.setItem("cipherloom.converter.sourcePath", JSON.stringify("stale.jpg"));
+  localStorage.setItem("cipherloom.converter.destPath", JSON.stringify("out"));
   let finish!: () => void;
   const stale = new Promise(resolve => { finish = () => resolve([{ name: "stale.jpg", size: 500 }]); });
   vi.mocked(invoke).mockImplementation(async (_, args) => {
@@ -237,7 +269,9 @@ it("ignores late restored queues and retains the last explicit queue on failure"
   const { request, recent } = setup();
   click("Image Converter");
   await waitFor(() => expect(calls("list_source_files").length).toBeGreaterThan(0));
+  expect(screen.getByRole("button", { name: /Run/ })).toBeDisabled();
   expect(await request("converter", file("current.jpg"))).toBe(true);
+  expect(screen.getByRole("button", { name: /Run/ })).toBeEnabled();
   await act(async () => { finish(); });
   expect(await request("converter", file("bad.jpg"))).toBe(false);
   expect(screen.getByText("current.jpg")).toBeVisible();
@@ -256,7 +290,7 @@ it("stages PDF first-page rendering and releases obsolete, failed and closed doc
     return destroy;
   }
   const { request } = setup();
-  const old = stage(), bad = stage(true), latest = stage();
+  const old = stage(), bad = stage(true), cleared = stage(), latest = stage();
   expect(await request("pdf", file("old.pdf"))).toBe(true);
   expect(await request("pdf", file("bad.pdf"))).toBe(false);
   expect(bad).toHaveBeenCalledOnce();
@@ -264,6 +298,13 @@ it("stages PDF first-page rendering and releases obsolete, failed and closed doc
   expect(screen.getByPlaceholderText(/Select a PDF/)).toHaveValue("old.pdf");
   expect(await request("pdf", file("new.pdf"))).toBe(true);
   expect(old).toHaveBeenCalledOnce();
+  const field = screen.getByPlaceholderText(/Select a PDF/);
+  type(field, "");
+  await act(async () => { fireEvent.blur(field); });
+  expect(cleared).toHaveBeenCalledOnce();
+  expect(screen.getByText("Select a PDF to preview")).toBeVisible();
+  expect(screen.queryByText(/Page 1/)).toBeNull();
+  expect(await request("pdf", file("latest.pdf"))).toBe(true);
   click("Close PDF to Image");
   expect(latest).toHaveBeenCalledOnce();
 });

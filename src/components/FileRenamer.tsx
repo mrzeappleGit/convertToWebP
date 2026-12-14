@@ -33,12 +33,13 @@ export function FileRenamer() {
   const [pending, track] = usePending();
   useToolStatus(pending, false);
 
-  const source = useSourcePath(async ({ kind, path }) => {
-    setFolderPath(kind === "folder" ? path : "");
-    setFilePath(kind === "file" ? path : "");
+  const source = useSourcePath(async input => {
+    setFolderPath(input?.kind === "folder" ? input.path : "");
+    setFilePath(input?.kind === "file" ? input.path : "");
     setPreviewItems([]);
     setStats({ ready: 0, modified: 0, errors: 0 });
   });
+  const canRename = !!(source.draftPath ?? (folderPath || filePath)).trim() && !pending;
 
   const args = (input?: Input) => ({
     folderPath: input ? (input.kind === "folder" ? input.path : "") : folderPath,
@@ -66,7 +67,7 @@ export function FileRenamer() {
   const browse = async (type: "file" | "folder") => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const a = type === "folder" ? { title: "Select folder" } : { title: "Select file", filters: [{ name: "All", extensions: ["*"] }] };
-    return source.select(() => invoke<string | null>(cmd, a));
+    return source.select(() => invoke<string | null>(cmd, a), type);
   };
 
   return (
@@ -129,7 +130,7 @@ export function FileRenamer() {
         )}
 
         <div className="row gap-3 center" style={{ marginTop: 8 }}>
-          <button className="wwk-btn primary lg" disabled={pending} {...source.action(input => track(handleRename(input)))}>✓ Rename Files</button>
+          <button className="wwk-btn primary lg" disabled={!canRename} {...source.action(input => track(handleRename(input)))}>✓ Rename Files</button>
           <div className="row gap-4 center" style={{ marginLeft: "auto", fontSize: 11.5 }}>
             <span className="row gap-1 center"><span className="wwk-dot ok" /> Ready: {stats.ready}</span>
             <span className="row gap-1 center"><span className="wwk-dot active" /> Modified: {stats.modified}</span>

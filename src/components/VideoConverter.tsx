@@ -41,8 +41,8 @@ export function VideoConverter() {
     setAc(f === "webm" ? "Opus" : "AAC");
   };
 
-  const source = useSourcePath(async ({ path }) => {
-    setSrc(path);
+  const source = useSourcePath(async input => {
+    setSrc(input?.path ?? "");
     setLog([]);
     setProgress(0);
   });

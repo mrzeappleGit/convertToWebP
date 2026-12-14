@@ -44,8 +44,8 @@ export function VideoCompressor() {
   useDesktopEvent<string>("compress-log", line => setLog(p => [...p, line]));
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
-  const source = useSourcePath(async ({ path }) => {
-    setSrc(path);
+  const source = useSourcePath(async input => {
+    setSrc(input?.path ?? "");
     setLog([]);
     setResult(null);
     setError("");

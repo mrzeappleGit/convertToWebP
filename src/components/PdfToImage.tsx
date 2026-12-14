@@ -55,7 +55,18 @@ export function PdfToImage() {
     docRef.current = null;
   }, []);
 
-  const source = useSourcePath(async ({ path }) => {
+  const source = useSourcePath(async input => {
+    if (!input) {
+      void dispose(docRef.current);
+      docRef.current = null;
+      setPdfPath("");
+      setPageCount(0);
+      setPage(1);
+      setPreviewUrl(null);
+      setOutput("");
+      return;
+    }
+    const { path } = input;
     const b64 = await invoke<string>("read_file_base64", { path });
     const data = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
     const task = pdfjsLib.getDocument({ data });

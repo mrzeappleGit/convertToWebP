@@ -74,15 +74,18 @@ export function ImageConverter() {
     })));
   });
 
-  const source = useSourcePath(async ({ path }) => {
-    const queue = await listQueue(path);
+  const source = useSourcePath(async input => {
+    const queue = input ? await listQueue(input.path) : [];
     selected.current = true;
     setQueueFiles(queue);
-    setSourcePath(path);
+    setSourcePath(input?.path ?? "");
     setStats("");
     setProgress(0);
   });
   const field = source.field(sourcePath);
+  // A saved path is runnable once its queue arrives. A draft can replace it
+  // immediately because Run awaits its own inspection and enumeration.
+  const sourceReady = source.draftPath !== undefined ? !!source.draftPath.trim() : queueFiles.length > 0;
   const busy = pending || running;
   const browse = async (type: "file" | "folder", destination = false) => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
@@ -115,7 +118,7 @@ export function ImageConverter() {
 
   const handleRun = async (input?: Input) => {
     const path = input?.path ?? sourcePath;
-    if (!path || !destPath || busy) return;
+    if (!path || !destPath || busy || !sourceReady) return;
     setRunning(true); setProgress(0); setStats("");
     setQueueFiles(prev => prev.map(f => ({ ...f, status: "pending" as const })));
 
@@ -216,7 +219,7 @@ export function ImageConverter() {
             <div className="wwk-progress-fill" style={{ width: `${progress}%` }} />
           </div>
           <button className="wwk-btn primary block lg" {...source.action(handleRun)}
-            disabled={busy || !field.value || !destPath || (targetSizeBytes !== null && targetSizeBytes <= 0)}>
+            disabled={busy || !sourceReady || !destPath || (targetSizeBytes !== null && targetSizeBytes <= 0)}>
             ▶ {running ? "Converting…" : "Run"}
           </button>
         </div>

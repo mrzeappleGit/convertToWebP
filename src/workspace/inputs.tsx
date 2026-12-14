@@ -10,17 +10,20 @@ type LocalSource = string | (() => Promise<string | null>);
 type OpenInput = (id: ToolId, input: Input) => Promise<boolean>;
 type Registration = {
   open: OpenInput;
-  local: (id: ToolId, source: LocalSource) => Promise<boolean>;
+  local: (id: ToolId, source: LocalSource, expected?: Input["kind"]) => Promise<boolean>;
   register: (id: ToolId, load: Loader) => () => void;
   failed: (id: ToolId, error: unknown) => () => void;
 };
 const Inputs = createContext<Registration | null>(null);
 
-async function inspect(source: LocalSource) {
+async function inspect(source: LocalSource, expected?: Input["kind"]) {
   const path = typeof source === "string" ? source : await source();
   if (!path) return null;
   const input = await invoke<Input>("inspect_input", { path });
   if (!input) throw Error(`Could not inspect ${path}.`);
+  if (expected && input.kind !== expected) {
+    throw Error(expected === "file" ? "Choose a single file in this field." : "Choose a folder in this field.");
+  }
   return input;
 }
 
@@ -72,13 +75,13 @@ export function InputProvider({ children }: PropsWithChildren) {
 
     return {
       open,
-      async local(id, source) {
+      async local(id, source, expected) {
         // Lock the native picker/inspection separately. Canceling a dialog
         // never asks to discard edits, and the guard won't block its own read.
         if (!claimTransfer(id)) return false;
         let input: Input | null;
         try {
-          input = await inspect(source);
+          input = await inspect(source, expected);
         } catch (e) {
           setError(String(e));
           return false;
@@ -137,11 +140,11 @@ export function useInputLoader(load: Loader) {
     if (id && api) return api.register(id, input => current.current(input));
   }, [id, api]);
 
-  return useCallback(async (source: LocalSource): Promise<boolean> => {
-    if (api && id) return api.local(id, source);
+  return useCallback(async (source: LocalSource, expected?: Input["kind"]): Promise<boolean> => {
+    if (api && id) return api.local(id, source, expected);
     // Standalone tools have no workspace or history.
     try {
-      const input = await inspect(source);
+      const input = await inspect(source, expected);
       if (!input) return false;
       await current.current(input);
       return true;
@@ -150,8 +153,8 @@ export function useInputLoader(load: Loader) {
 }
 
 /** One editable draft per tool, including the renamer's mutually exclusive fields. */
-export function useSourcePath(load: Loader) {
-  const [draft, setDraft] = useState<{ field: string; path: string } | null>(null);
+export function useSourcePath(load: (input: Input | null) => Promise<void>) {
+  const [draft, setDraft] = useState<{ kind?: Input["kind"]; path: string } | null>(null);
   const latest = useRef<Input | undefined>(undefined);
   const committing = useRef<Promise<boolean> | null>(null);
   const select = useInputLoader(async input => {
@@ -163,18 +166,24 @@ export function useSourcePath(load: Loader) {
   function commit() {
     if (!draft) return Promise.resolve(true);
     if (!committing.current) {
-      committing.current = select(draft.path).finally(() => {
-        committing.current = null;
+      // Empty typed paths explicitly clear the source. Picker cancellation
+      // never reaches this branch. Neither event should permit a queued Run.
+      const pending = draft.path.trim() ? select(draft.path, draft.kind) : load(null).then(() => {
+        latest.current = undefined;
         setDraft(null);
+        return false;
+      });
+      committing.current = pending.finally(() => {
+        committing.current = null;
       });
     }
     return committing.current;
   }
 
-  function field(path: string, name = "source") {
+  function field(path: string, kind?: Input["kind"]) {
     return {
-      value: draft?.field === name ? draft.path : path,
-      onChange: (event: ChangeEvent<HTMLInputElement>) => setDraft({ field: name, path: event.target.value }),
+      value: draft && draft.kind === kind ? draft.path : path,
+      onChange: (event: ChangeEvent<HTMLInputElement>) => setDraft({ kind, path: event.target.value }),
       onBlur: () => { void commit(); },
       onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
         if (event.key === "Enter") { event.preventDefault(); void commit(); }
@@ -193,7 +202,7 @@ export function useSourcePath(load: Loader) {
       },
     };
   }
-  return { select, field, action };
+  return { select, field, action, draftPath: draft?.path };
 }
 
 export async function decodeImage(path: string) {
