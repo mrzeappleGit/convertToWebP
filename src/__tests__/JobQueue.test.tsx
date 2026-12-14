@@ -148,6 +148,53 @@ describe("JobQueue · Session queue and safe manual exports", () => {
     expect(original().jobs[2].error).toMatch(/fresh run/);
   });
 
+  it.each(["dispatch", "checkpoint", "cancel"])("rechecks pause and cancellation during a sibling retry scan at %s", async phase => {
+    const ready = delay(), start = delay(), scan = delay();
+    const seen: string[] = [];
+    let first = true;
+    const id = enqueueBatch([
+      run("frame", async () => {
+        if (!first) return;
+        first = false;
+        if (phase === "dispatch") {
+          vi.mocked(invoke).mockResolvedValueOnce(undefined) // queue_end
+            .mockImplementationOnce(async () => { ready.release(); await start.wait; }); // next queue_begin
+        }
+        throw Error("disk full");
+      }, "one"),
+      run("frame", async ({ checkpoint }) => {
+        if (phase !== "dispatch") {
+          ready.release();
+          await start.wait;
+          await checkpoint();
+        }
+        seen.push("published");
+      }, "two"),
+    ]);
+    await ready.wait;
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      await scan.wait;
+      return [{ Ok: { path: "frame", identity: "original", size: "10", modified: "100" } }];
+    });
+    const retry = retryFailed(id);
+    start.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    pauseQueue(true);
+    try {
+      if (phase === "cancel") {
+        let canceled = false;
+        void cancelAll().then(() => { canceled = true; });
+        await waitFor(() => expect(canceled).toBe(true), { timeout: 500 });
+      }
+    } finally { scan.release(); }
+    await retry;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(seen).toEqual([]);
+    pauseQueue(false);
+    await idle();
+    expect(seen).toEqual(phase === "cancel" ? [] : ["published"]);
+  });
+
   it("drops failed cutout masks and routes retry to the editor", async () => {
     const cutout = manualJob("export_cutout", { path: "art", mask: { alpha: "private-mask" }, target: "out.png" });
     const id = enqueueBatch([{ ...cutout, execute: async () => { throw Error("disk full"); } }]);

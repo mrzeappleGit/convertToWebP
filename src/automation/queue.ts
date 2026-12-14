@@ -172,28 +172,38 @@ function finish(item: Work, entry: Entry, index: number, result: Outcome, notify
   if (notify) changed();
 }
 
-async function checkpoint(signal: AbortSignal, lineage: Lineage) {
-  signal.throwIfAborted();
-  if (snapshot.paused) await new Promise<void>(resolve => {
-    function resume() {
-      if (snapshot.paused && !signal.aborted) return;
-      unsubscribe();
-      signal.removeEventListener("abort", resume);
-      resolve();
-    }
-    const unsubscribe = subscribeQueue(resume);
-    signal.addEventListener("abort", resume);
-  });
-  await checkCaptures(lineage);
-  signal.throwIfAborted();
+// A metadata check may finish after cancellation. It must still invalidate
+// affected siblings, but it has no worker staging for the canceled job to clean.
+async function waitForCapture(signal: AbortSignal, capture?: Promise<void>) {
+  if (!capture || signal.aborted) return;
+  let wake!: () => void;
+  const canceled = new Promise<void>(resolve => { wake = resolve; });
+  signal.addEventListener("abort", wake, { once: true });
+  try { await Promise.race([capture, canceled]); }
+  finally { signal.removeEventListener("abort", wake); }
 }
 
-async function checkCaptures(lineage: Lineage) {
-  let current;
-  do {
-    current = lineage.capture;
-    await current;
-  } while (current !== lineage.capture);
+async function checkpoint(signal: AbortSignal, lineage: Lineage) {
+  for (;;) {
+    signal.throwIfAborted();
+    if (snapshot.paused) {
+      await new Promise<void>(resolve => {
+        function resume() {
+          if (snapshot.paused && !signal.aborted) return;
+          unsubscribe();
+          signal.removeEventListener("abort", resume);
+          resolve();
+        }
+        const unsubscribe = subscribeQueue(resume);
+        signal.addEventListener("abort", resume);
+      });
+      continue;
+    }
+    const current = lineage.capture;
+    await waitForCapture(signal, current);
+    signal.throwIfAborted();
+    if (!snapshot.paused && current === lineage.capture) return;
+  }
 }
 
 async function perform(item: Work, entry: Entry, index: number) {
@@ -222,7 +232,7 @@ async function perform(item: Work, entry: Entry, index: number) {
     }
     await invoke("queue_begin", { job, sources });
     begun = true;
-    await checkCaptures(item.run.lineage);
+    await checkpoint(signal, item.run.lineage);
     signal.throwIfAborted();
     const value = await spec.execute({ job, path, target, signal, progress, checkpoint: () => checkpoint(signal, item.run.lineage) },
       structuredClone(spec.settings));
@@ -256,7 +266,7 @@ async function drain() {
     while (!snapshot.paused && work.size) {
       const item = work.values().next().value!;
       const current = item.run.lineage.capture;
-      await current;
+      await waitForCapture(item.controller.signal, current);
       if (current !== item.run.lineage.capture || snapshot.paused || item.controller.signal.aborted) continue;
       const index = item.run.jobs.findIndex(job => job.state === "Pending");
       if (index >= 0) await perform(item, item.run.jobs[index], index);
@@ -295,6 +305,7 @@ export async function retryFailed(id: string, branchId?: string): Promise<string
   const next = submit(failed.map(j => j.spec!), {}, undefined, run!.lineage).id;
   for (const job of failed) { job.retried = true; job.spec = undefined; }
   changed();
-  await run!.lineage.capture;
+  const attempt = work.get(next);
+  if (attempt) await waitForCapture(attempt.controller.signal, attempt.run.lineage.capture);
   return next;
 }
