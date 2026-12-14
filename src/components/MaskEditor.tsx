@@ -74,6 +74,7 @@ export function MaskEditor({ ref, image, alpha, disabled, changed }: Props) {
   const { width, height } = image;
   const canvas = useRef<HTMLCanvasElement>(null);
   const cursor = useRef<HTMLDivElement>(null);
+  const followKey = useRef(false);
   const brush = useRef<Brush | null>(null);
   const [undoable, setUndoable] = useState(false);
   const [restore, setRestore] = useState(false);
@@ -92,6 +93,10 @@ export function MaskEditor({ ref, image, alpha, disabled, changed }: Props) {
       canvas.current!.getContext("2d")!.putImageData(image, 0, 0);
     }
   }, [image, alpha]);
+  useLayoutEffect(() => {
+    if (followKey.current) cursor.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    followKey.current = false;
+  }, [position, show]);
   useImperativeHandle(ref, () => ({ encode: () => encodeBytes(brush.current!.mask) }), []);
 
   function undo() {
@@ -116,6 +121,7 @@ export function MaskEditor({ ref, image, alpha, disabled, changed }: Props) {
   }
 
   function move(event: PointerEvent<HTMLCanvasElement>, start: boolean) {
+    followKey.current = false;
     const edit = brush.current;
     if (disabled || !edit) return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -154,9 +160,9 @@ export function MaskEditor({ ref, image, alpha, disabled, changed }: Props) {
     else if (event.key === " " || event.key === "Enter") paint(position, true);
     else if ((event.ctrlKey || event.metaKey) && event.key === "z") undo();
     else return;
+    followKey.current = true;
     setShow(true);
     event.preventDefault();
-    cursor.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   return <>

@@ -44,6 +44,7 @@ export function InputProvider({ children }: PropsWithChildren) {
         setPrefs(prefs => remember(prefs, item));
         return true;
       } catch (e) {
+        if (e && typeof e === "object" && "name" in e && e.name === "AbortError") return false;
         setError(`Could not open ${input.path}. ${String(e)}`);
         return false;
       } finally {

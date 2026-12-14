@@ -76,6 +76,19 @@ describe("AudioConverter · Audio Converter", () => {
     expect(screen.queryByLabelText("Bitrate")).toBeNull();
   });
 
+  it("locks bitrate during discovery and resets it for the selected encoder", async () => {
+    let discover!: (formats: string[]) => void;
+    calls.mockImplementationOnce(() => new Promise(resolve => { discover = resolve; }));
+    render(<AudioConverter />);
+    const rate = screen.getByLabelText("Bitrate");
+    expect(rate).toBeDisabled();
+    await act(async () => discover(["mp3", "ogg"]));
+    expect(rate).toBeEnabled();
+    select("Bitrate", "320");
+    select("Format", "ogg");
+    expect(rate).toHaveValue("128");
+  });
+
   it("filters by local encoders and preserves edits and outputs across picker cancellation", async () => {
     formats = ["wav"];
     await open();

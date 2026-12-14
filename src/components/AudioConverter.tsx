@@ -43,13 +43,18 @@ export function AudioConverter() {
   const revision = useRef(0);
   useToolStatus(busy, dirty);
 
+  function selectFormat(next: Format) {
+    setFormat(next);
+    setBitrate(128);
+  }
+
   useEffect(() => {
     let current = true;
     void invoke<Format[]>("audio_formats").then(list => {
       if (!current) return;
       if (!list?.length) { setEncoderError("No supported local audio encoders found."); return; }
       setAvailable(list);
-      setFormat(list[0]);
+      selectFormat(list[0]);
     }, reason => { if (current) setEncoderError(String(reason)); });
     return () => { current = false; };
   }, []);
@@ -143,7 +148,7 @@ export function AudioConverter() {
       <div className="tool-row">
         <label className="tool-row">Format
           <select className="wwk-input" disabled={busy || !available.length} value={format}
-            onChange={event => { change(); setFormat(event.target.value as Format); setBitrate(128); }}>
+            onChange={event => { change(); selectFormat(event.target.value as Format); }}>
             {formats.map(id => <option key={id} value={id} disabled={!available.includes(id)}>
               {id === "ogg" ? "Ogg Vorbis" : id.toUpperCase()}{available.length && !available.includes(id) ? " (unavailable)" : ""}
             </option>)}
@@ -164,7 +169,7 @@ export function AudioConverter() {
           </select>
         </label>
         {!!rates[format].length && <label className="tool-row">Bitrate
-          <select className="wwk-input" disabled={busy} value={bitrate}
+          <select className="wwk-input" disabled={busy || !available.includes(format)} value={bitrate}
             onChange={event => { change(); setBitrate(Number(event.target.value)); }}>
             {rates[format].map(rate => <option key={rate} value={rate}>{rate} kbps</option>)}
           </select>

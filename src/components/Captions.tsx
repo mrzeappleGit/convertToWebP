@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "../invoke";
 import { captionFiles } from "../workspace/catalog";
 import { useInputLoader } from "../workspace/inputs";
@@ -51,15 +52,18 @@ export function Captions() {
   const [fonts, setFonts] = useState<string[]>([]);
   const [preview, setPreview] = useState<Preview>();
   const [from, setFrom] = useState(0);
-  const [dirty, setDirty] = useState(false);
+  const [cuesDirty, setCuesDirty] = useState(false);
+  const [styleDirty, setStyleDirty] = useState(false);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
   const [controller, setController] = useState<AbortController>();
+  const [scan, setScan] = useState<AbortController>();
+  const active = useTool()?.active;
   const [progress, setProgress] = useState(0);
   const [busy, track] = usePending();
   const guard = useGuard();
-  const revision = useRef(0);
-  useToolStatus(busy, dirty);
+  const running = useRef(false);
+  useToolStatus(busy, cuesDirty || styleDirty);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
   function clear() {
@@ -68,18 +72,32 @@ export function Captions() {
   }
 
   async function load(path: string) {
-    const token = ++revision.current;
-    clear();
-    const info = await invoke<Source>("caption_info", { path });
-    const options = info.render ? await invoke<string[]>("installed_fonts").catch(() => []) : [];
-    if (token !== revision.current) throw Error("A newer source was selected.");
-    setFonts(options.filter(name => name !== "Arial" && !name.includes(",")));
-    setSource({ ...info, path, duration: Math.round(info.duration * 1000) });
-    setCues([]);
-    setPage(0);
-    setPreview(undefined);
-    setFrom(0);
-    setDirty(false);
+    if (running.current) throw Error("A caption job is already running.");
+    running.current = true;
+    const task = new AbortController();
+    setScan(task);
+    try {
+      const info = await runCreative<Source>("caption_info", { path }, task.signal, setProgress);
+      task.signal.throwIfAborted();
+      const options = info.render ? await invoke<string[]>("installed_fonts").catch(() => []) : [];
+      task.signal.throwIfAborted();
+      clear();
+      setFonts(options.filter(name => name !== "Arial" && !name.includes(",")));
+      setSource({ ...info, path, duration: Math.round(info.duration * 1000) });
+      setCues([]);
+      setPage(0);
+      setPreview(undefined);
+      setFrom(0);
+      setCuesDirty(false);
+      setStyleDirty(false);
+    } catch (e) {
+      task.signal.throwIfAborted();
+      clear();
+      throw e;
+    } finally {
+      running.current = false;
+      setScan(undefined);
+    }
   }
 
   const open = useInputLoader(({ path }) => track(load(path)));
@@ -90,20 +108,23 @@ export function Captions() {
   function edit(next: Cue[]) {
     clear();
     setCues(next);
-    setDirty(true);
+    setCuesDirty(true);
     setPage(Math.min(page, Math.max(0, Math.ceil(next.length / pageSize) - 1)));
   }
 
   function changeStyle(change: Partial<CaptionStyle>) {
     clear();
     setStyle({ ...style, ...change });
-    if (cues.length) setDirty(true);
+    setStyleDirty(true);
   }
 
   async function work(operation: "transcribe" | "preview_captions" | "write_captions", start = from, format = "") {
-    if (!source || busy) return;
-    if (operation === "transcribe" && dirty && !await guard("replace", "captions")) return;
-    const token = revision.current;
+    if (!source || busy || running.current) return;
+    running.current = true;
+    if (operation === "transcribe" && cuesDirty && !await guard("replace", "captions")) {
+      running.current = false;
+      return;
+    }
     const task = new AbortController();
     const { path, video } = source;
     await track((async () => {
@@ -117,28 +138,27 @@ export function Captions() {
         const run = <T,>(args: Record<string, unknown>) => runCreative<T>(operation, args, task.signal, setProgress);
         if (operation === "transcribe") {
           const result = await run<Cue[]>({ path, language: language || null });
-          if (token !== revision.current || task.signal.aborted) return;
+          if (task.signal.aborted) return;
           if (!result.length) throw Error("No speech detected.");
           edit(result);
           setPage(0);
         } else if (operation === "preview_captions") {
           const bytes = await run<ArrayBuffer>({ path, start });
-          if (token !== revision.current || task.signal.aborted) return;
+          if (task.signal.aborted) return;
           const blob = new Blob([bytes], { type: video ? "video/mp4" : "audio/wav" });
           setPreview({ start, video, url: URL.createObjectURL(blob) });
           setFrom(start);
         } else {
           const output = await run<string>({ source: path, cues, format, target, style: format === "mp4" ? style : null });
-          if (token !== revision.current) return;
           setSaved(output);
-          setDirty(false);
+          setCuesDirty(false);
+          if (format === "mp4") setStyleDirty(false);
         }
       } catch (e) {
-        if (token === revision.current) {
-          setSaved("");
-          setError(task.signal.aborted ? "Canceled." : String(e));
-        }
+        setSaved("");
+        setError(task.signal.aborted ? "Canceled." : String(e));
       } finally {
+        running.current = false;
         setController(undefined);
       }
     })());
@@ -149,6 +169,14 @@ export function Captions() {
     <div className="tool-row">
       <button className="wwk-btn" disabled={busy} onClick={() =>
         void open(() => pickFile("Open media", "Audio and video", captionFiles), "file", clear)}>Open media</button>
+      {/* A workspace transfer makes the entire tool pane inert until inspection settles. */}
+      {scan && active !== false && createPortal(
+        <div className="tool-row" style={{ position: "fixed", bottom: 16, right: 16, zIndex: 10, padding: 12,
+          background: "var(--surface)", color: "var(--text)", borderRadius: "var(--radius-md)", boxShadow: "var(--shadow-md)" }}>
+          <span role="status">Checking media duration…</span>
+          <progress aria-label="Checking media duration" />
+          <button className="wwk-btn" onClick={() => scan.abort()}>Cancel</button>
+        </div>, document.body)}
       <label>Language <select className="wwk-input" disabled={busy} value={language} onChange={e => setLanguage(e.target.value)}>
         <option value="">Auto-detect</option>
         {Object.entries(languages).map(([id, name]) => <option key={id} value={id}>{name}</option>)}

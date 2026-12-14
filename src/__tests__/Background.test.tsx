@@ -119,6 +119,20 @@ describe("Background · Background Remover", () => {
     expect(exported).toEqual(values);
   });
 
+  it("scrolls the zoomed keyboard cursor into view at its new position without following pointer movement", async () => {
+    const canvas = await editor();
+    fireEvent.change(screen.getByLabelText("Zoom"), { target: { value: "800" } });
+    fireEvent.focus(canvas);
+    const positions: string[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement) {
+      positions.push(this.style.left);
+    });
+    fireEvent.keyDown(canvas, { key: "ArrowLeft" });
+    fireEvent.keyDown(canvas, { key: "ArrowRight", shiftKey: true });
+    fireEvent.pointerMove(canvas, { clientX: 50, clientY: 80 });
+    expect(positions).toEqual(["37.5%", "87.5%"]);
+  });
+
   it("protects keyboard edits, preserves work on canceled pickers and clears stale output on failed replacement", async () => {
     const canvas = await editor();
     fireEvent.keyDown(canvas, { key: "ArrowLeft" });

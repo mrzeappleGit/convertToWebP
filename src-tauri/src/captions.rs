@@ -71,13 +71,11 @@ fn support(exe: &Path, flag: &str, required: &[&str]) -> bool {
 }
 
 // Poll independently from pipe reads so cancellation also unblocks a silent decoder.
-fn wait_for_decoder(mut child: Child, task: Option<&Job>) -> bool {
+fn wait_for_decoder(mut child: Child, task: &Job) -> bool {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
-            Ok(None) if !task.is_some_and(Job::cancelled) => {
-                thread::sleep(Duration::from_millis(40))
-            }
+            Ok(None) if !task.cancelled() => thread::sleep(Duration::from_millis(40)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -87,10 +85,8 @@ fn wait_for_decoder(mut child: Child, task: Option<&Job>) -> bool {
     }
 }
 
-fn measure(cmd: &mut Command, task: Option<&Job>) -> Result<Option<f64>> {
-    if let Some(job) = task {
-        job.check()?;
-    }
+fn measure(cmd: &mut Command, task: &Job) -> Result<Option<f64>> {
+    task.check()?;
     let mut child = cmd
         .args([
             "-v",
@@ -128,20 +124,20 @@ fn measure(cmd: &mut Command, task: Option<&Job>) -> Result<Option<f64>> {
         }
         monitor.join().unwrap_or(false)
     });
-    if let Some(job) = task {
-        job.check()?;
-    }
+    task.check()?;
     if !success {
         return Err("Could not measure audio duration.".into());
     }
     Ok(duration)
 }
 
-fn inspect(exe: &Path, path: &str, render: bool, task: Option<&Job>) -> Result<Source> {
+fn inspect(exe: &Path, path: &str, render: bool, task: &Job) -> Result<Source> {
+    task.check()?;
     if !Path::new(path).is_absolute() || !Path::new(path).is_file() {
         return Err("Choose an existing local file.".into());
     }
     let out = input(exe, path, 0).output().map_err(err)?;
+    task.check()?;
     let text = String::from_utf8_lossy(&out.stderr);
     let mut streams = text
         .lines()
@@ -165,6 +161,7 @@ fn inspect(exe: &Path, path: &str, render: bool, task: Option<&Job>) -> Result<S
         && video
         && support(exe, "-filters", &["ass"])
         && support(exe, "-encoders", &["libx264", "aac"]);
+    task.check()?;
     Ok(Source {
         duration,
         video,
@@ -173,15 +170,15 @@ fn inspect(exe: &Path, path: &str, render: bool, task: Option<&Job>) -> Result<S
 }
 
 #[tauri::command]
-pub(crate) async fn caption_info(app: AppHandle, path: String) -> Result<Source> {
-    spawn_blocking(move || inspect(&find_ffmpeg(&app)?, &path, true, None))
+pub(crate) async fn caption_info(app: AppHandle, path: String, job: String) -> Result<Source> {
+    let task = Job::start(&app, job)?;
+    spawn_blocking(move || inspect(&find_ffmpeg(&app)?, &path, true, &task))
         .await
         .map_err(err)?
 }
 
 fn preview(exe: &Path, path: &str, start: u64, task: &Job) -> Result<Vec<u8>> {
-    task.check()?;
-    let info = inspect(exe, path, false, Some(task))?;
+    let info = inspect(exe, path, false, task)?;
     if start >= info.ms() {
         return Err("Preview must start within the media.".into());
     }
@@ -269,8 +266,7 @@ fn recognize(
     task: &Job,
     model: &models::VerifiedModel,
 ) -> Result<Vec<Cue>> {
-    task.check()?;
-    let source = inspect(exe, path, false, Some(task))?;
+    let source = inspect(exe, path, false, task)?;
     if language.is_some_and(|s| s.contains('\0') || whisper_rs::get_lang_id(s).is_none()) {
         return Err("Unsupported speech language.".into());
     }
@@ -315,7 +311,7 @@ fn recognize(
     // A single decoder keeps timestamps continuous across 30-second model windows.
     // Poll it independently so cancellation also interrupts a stalled read.
     let result = thread::scope(|scope| -> Result<Vec<Cue>> {
-        let monitor = scope.spawn(move || wait_for_decoder(child, Some(task)));
+        let monitor = scope.spawn(move || wait_for_decoder(child, task));
         let cues = (|| {
             let mut cues = Vec::<Cue>::new();
             let mut offset = 0;
@@ -569,7 +565,7 @@ fn write(
 ) -> Result<String> {
     task.check()?;
     let video = format == "mp4";
-    let info = inspect(exe, source, video, Some(task))?;
+    let info = inspect(exe, source, video, task)?;
     validate(cues, info.ms())?;
     if !target.is_absolute()
         || !target
@@ -699,6 +695,14 @@ mod tests {
     }
 
     #[test]
+    fn captions_canceled_open_skips_probe() {
+        let task = Job::test("captions-open");
+        crate::jobs::cancel_job("captions-open".into()).unwrap();
+        let result = inspect(Path::new("ffmpeg"), "missing.aac", true, &task);
+        assert_eq!(result.err().as_deref(), Some("Canceled"));
+    }
+
+    #[test]
     fn captions_cancel_during_duration_measurement() {
         let task = Job::test("captions-measure");
         let mut cmd = media::ffmpeg_command(Path::new("ffmpeg"));
@@ -709,7 +713,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(250));
                 crate::jobs::cancel_job("captions-measure".into()).unwrap();
             });
-            assert_eq!(measure(&mut cmd, Some(&task)).unwrap_err(), "Canceled");
+            assert_eq!(measure(&mut cmd, &task).unwrap_err(), "Canceled");
         });
         assert!(start.elapsed() < Duration::from_secs(3));
     }
@@ -774,7 +778,7 @@ mod tests {
             .status
             .success());
         let aac = aac.to_str().unwrap();
-        let duration = inspect(exe, aac, false, None).unwrap().ms();
+        let duration = inspect(exe, aac, false, &task).unwrap().ms();
         assert!(
             (7750..7900).contains(&duration),
             "Decoded AAC length {duration} ms"

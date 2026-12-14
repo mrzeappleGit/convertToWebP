@@ -4,6 +4,7 @@ import { Captions } from "../components/Captions";
 import { timestamp } from "../components/cues";
 import { invoke } from "../invoke";
 import { SessionProvider, ToolProvider } from "../workspace/SessionProvider";
+import { useWorkspace } from "../workspace/session";
 import { InputProvider } from "../workspace/InputProvider";
 import { InputChooserProvider } from "../workspace/InputChooser";
 
@@ -14,6 +15,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
 const change = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
 const speech = vi.fn();
+const scan = vi.fn();
 let path: string | null;
 
 beforeEach(() => {
@@ -24,6 +26,7 @@ beforeEach(() => {
     if (command === "pick_file") return path;
     if (command === "inspect_input") return { path: args?.path, kind: "file", hasImages: false };
     if (command === "caption_info") {
+      if (args?.path === "long.aac") return scan(args);
       if (args?.path === "bad.mp4") throw Error("No audio");
       return { duration: 42, video: args?.path !== "a.wav", render: args?.path === "one.mp4" };
     }
@@ -37,9 +40,13 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+function CaptionPane() {
+  return <div inert={useWorkspace().transferring("captions")}><Captions /></div>;
+}
+
 async function open() {
   render(<SessionProvider><InputProvider><InputChooserProvider>
-    <ToolProvider id="captions" active><Captions /></ToolProvider>
+    <ToolProvider id="captions" active><CaptionPane /></ToolProvider>
   </InputChooserProvider></InputProvider></SessionProvider>);
   click("Open media");
   await waitFor(() => expect(button("Transcribe")).toBeEnabled());
@@ -76,6 +83,53 @@ describe("Captions · Automatic Captions", () => {
     await screen.findByText("Saved: out (2).mp4");
     expect(calls).toHaveBeenCalledWith("write_captions", expect.objectContaining({
       format: "mp4", style: expect.objectContaining({ position: "top" }) }));
+  });
+
+  it.each(["SRT", "VTT"])("protects MP4 style edits after exporting %s until a video is saved", async format => {
+    await open();
+    if (format === "SRT") change("Position", "top");
+    click("Add cue");
+    change("Cue 1", "Draft");
+    if (format === "VTT") change("Position", "top");
+    click("Export " + format);
+    await screen.findByText("Send to");
+    path = "a.wav";
+    click("Open media");
+    await screen.findByRole("alertdialog");
+    click("Keep editing");
+    click("Export MP4");
+    await screen.findByText("Saved: out (2).mp4");
+    click("Open media");
+    await screen.findByTitle("a.wav");
+  });
+
+  it.each(["late success", "native cancellation"])("keeps the draft after a canceled duration scan with %s", async result => {
+    await open();
+    click("Add cue");
+    change("Cue 1", "Draft");
+    let finish!: () => void;
+    scan.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => result === "late success" ? resolve({ duration: 500, video: false, render: false }) : reject("Canceled");
+    }));
+    path = "long.aac";
+    click("Open media");
+    await screen.findByRole("alertdialog");
+    click("Discard and replace");
+    await waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(button("Cancel").closest("[inert]")).toBeNull();
+    expect(button("Transcribe")).toBeDisabled();
+    click("Cancel");
+    const { job } = scan.mock.calls[0][0];
+    expect(job).toEqual(expect.any(String));
+    expect(calls).toHaveBeenCalledWith("cancel_job", { job });
+    expect(button("Open media")).toBeDisabled();
+    await act(async () => finish());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTitle("one.mp4")).toBeVisible();
+    expect(screen.getByDisplayValue("Draft")).toBeVisible();
+    expect(button("Open media")).toBeEnabled();
+    click("Open media");
+    await screen.findByRole("alertdialog");
   });
 
   it("ties playback to source milliseconds and preserves work through canceled and failed replacement", async () => {
