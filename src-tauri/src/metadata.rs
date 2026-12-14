@@ -201,7 +201,10 @@ impl Scan {
             let data = take(&mut rest, size.checked_sub(2).ok_or(INVALID)?)?;
             match tag {
                 0xe0 if data.starts_with(b"JFIF\0") && data.len() >= 14 => {
-                    if data.len() != 14 + 3 * data[12] as usize * data[13] as usize {
+                    if data[7] > 2
+                        || (data[12] == 0) != (data[13] == 0)
+                        || data.len() != 14 + 3 * data[12] as usize * data[13] as usize
+                    {
                         return Err(INVALID.into());
                     }
                     if data.len() > 14 {
@@ -216,6 +219,25 @@ impl Scan {
                     self.bytes.extend(header);
                 }
                 0xe0 if data.starts_with(b"JFXX\0") => {
+                    match &data[5..] {
+                        [0x10, jpeg @ ..]
+                            if jpeg.starts_with(&[255, 216]) && jpeg.ends_with(&[255, 217]) =>
+                        {
+                            decode(jpeg)?;
+                        }
+                        [code @ (0x11 | 0x13), w, h, pixels @ ..] if *w > 0 && *h > 0 => {
+                            let count = usize::from(*w) * usize::from(*h);
+                            let expected = if *code == 0x11 {
+                                768 + count
+                            } else {
+                                3 * count
+                            };
+                            if pixels.len() != expected {
+                                return Err(INVALID.into());
+                            }
+                        }
+                        _ => return Err(INVALID.into()),
+                    }
                     self.remove("Image", "JFXX thumbnail", "")?
                 }
                 0xe1 if data.starts_with(b"Exif\0\0") => {
@@ -229,12 +251,47 @@ impl Scan {
                 0xe1 if data.starts_with(b"http://ns.adobe.com/xap/1.0/\0")
                     || data.starts_with(b"http://ns.adobe.com/xmp/extension/\0") =>
                 {
+                    let mut packet = data;
+                    let namespace = nul(&mut packet)?;
+                    if namespace.ends_with(b"extension/") {
+                        let id = take(&mut packet, 32)?;
+                        let total = u32::from_be_bytes(array(&mut packet)?);
+                        let offset = u32::from_be_bytes(array(&mut packet)?);
+                        if !id.iter().all(u8::is_ascii_hexdigit)
+                            || total.saturating_sub(offset) < packet.len() as u32
+                        {
+                            return Err(INVALID.into());
+                        }
+                    }
+                    if packet.is_empty() {
+                        return Err(INVALID.into());
+                    }
                     self.remove("Image", "XMP", &String::from_utf8_lossy(data))?
                 }
                 0xe2 if data.starts_with(b"ICC_PROFILE\0") => {
+                    if data.len() <= 14 || data[12] == 0 || data[12] > data[13] {
+                        return Err(INVALID.into());
+                    }
                     self.remove("Image", "ICC profile", "")?
                 }
                 0xed if data.starts_with(b"Photoshop 3.0\0") => {
+                    let mut resources = &data[14..];
+                    if resources.is_empty() {
+                        return Err(INVALID.into());
+                    }
+                    while !resources.is_empty() {
+                        if take(&mut resources, 4)? != b"8BIM" {
+                            return Err(INVALID.into());
+                        }
+                        take(&mut resources, 2)?;
+                        let name = usize::from(take(&mut resources, 1)?[0]);
+                        take(&mut resources, name | 1)?;
+                        let n = u32::from_be_bytes(array(&mut resources)?) as usize;
+                        take(&mut resources, n)?;
+                        if n % 2 == 1 {
+                            take(&mut resources, 1)?;
+                        }
+                    }
                     self.remove("Image", "IPTC / Photoshop resources", "")?
                 }
                 0xfe => self.remove("Image", "Comment", &String::from_utf8_lossy(data))?,
@@ -265,6 +322,8 @@ impl Scan {
     fn png(&mut self, mut rest: &[u8]) -> Result<()> {
         self.bytes.extend(take(&mut rest, 8)?);
         let mut singleton = std::collections::HashSet::new();
+        let mut color = None;
+        let mut palette = 0;
         while !rest.is_empty() {
             let start = rest;
             let size = u32::from_be_bytes(array(&mut rest)?) as usize;
@@ -280,10 +339,15 @@ impl Scan {
                 return Err(INVALID.into());
             }
             match &tag {
-                b"IHDR" if size == 13 && self.bytes.len() == 8 => (),
+                b"IHDR" if size == 13 && self.bytes.len() == 8 => color = Some(data[9]),
                 b"IDAT" => (),
-                b"PLTE" if size <= 768 && size % 3 == 0 => (),
-                b"tRNS" if size <= 256 => (),
+                b"PLTE" if (3..=768).contains(&size) && size % 3 == 0 => palette = size / 3,
+                b"tRNS"
+                    if matches!((color, size), (Some(0), 2) | (Some(2), 6))
+                        || (color == Some(3) && (1..=palette).contains(&size)) =>
+                {
+                    ()
+                }
                 b"sRGB" if size == 1 && data[0] <= 3 => self.retained.push(name.into()),
                 b"gAMA" if size == 4 => self.retained.push(name.into()),
                 b"cHRM" if size == 32 => self.retained.push(name.into()),
@@ -309,6 +373,36 @@ impl Scan {
                     continue;
                 }
                 b"iCCP" | b"tIME" | b"pHYs" | b"bKGD" | b"sBIT" | b"hIST" | b"sPLT" | b"oFFs" => {
+                    let valid = match &tag {
+                        b"tIME" => matches!(data, [_, _, 1..=12, 1..=31, 0..=23, 0..=59, 0..=60]),
+                        b"pHYs" | b"oFFs" => size == 9 && data[8] <= 1,
+                        b"bKGD" => {
+                            matches!((color, size), (Some(0 | 4), 2) | (Some(2 | 6), 6))
+                                || (color == Some(3) && size == 1 && usize::from(data[0]) < palette)
+                        }
+                        b"sBIT" => matches!(
+                            (color, size),
+                            (Some(0), 1) | (Some(2 | 3), 3) | (Some(4), 2) | (Some(6), 4)
+                        ),
+                        b"hIST" => palette > 0 && size == palette * 2,
+                        b"iCCP" | b"sPLT" => {
+                            let mut body = data;
+                            let key = nul(&mut body)?;
+                            let kind = take(&mut body, 1)?[0];
+                            (1..=79).contains(&key.len())
+                                && !body.is_empty()
+                                && match (&tag, kind) {
+                                    (b"iCCP", 0) => body.len() >= 6,
+                                    (b"sPLT", 8) => body.len() % 6 == 0,
+                                    (b"sPLT", 16) => body.len() % 10 == 0,
+                                    _ => false,
+                                }
+                        }
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(INVALID.into());
+                    }
                     self.remove("Image", name, "")?;
                     continue;
                 }
@@ -326,7 +420,8 @@ impl Scan {
             return Err(INVALID.into());
         }
         self.bytes.extend(take(&mut rest, 12)?);
-        let mut extended = false;
+        let mut alpha_size = None;
+        let mut alpha = false;
         let mut pending_metadata = 0;
         let mut pixels = false;
         while !rest.is_empty() {
@@ -343,7 +438,11 @@ impl Scan {
                         && data[0] & 0xc3 == 0
                         && data[1..4] == [0; 3] =>
                 {
-                    extended = true;
+                    if data[0] & 16 != 0 {
+                        let dimension =
+                            |v: &[u8]| u64::from(u32::from_le_bytes([v[0], v[1], v[2], 0])) + 1;
+                        alpha_size = Some(dimension(&data[4..7]) * dimension(&data[7..10]));
+                    }
                     pending_metadata = data[0] & 0x2c;
                     let mut flags = data.to_vec();
                     flags[0] &= 0x10; // Alpha only until verified orientation is added.
@@ -365,8 +464,23 @@ impl Scan {
                     pending_metadata &= !4;
                     self.remove("Image", "XMP", &String::from_utf8_lossy(data))?
                 }
-                b"ALPH" if extended && !pixels => self.riff_chunk(tag, data),
+                // Separate alpha belongs to exactly one immediately following
+                // lossy frame. Lossless VP8L carries its own inline alpha.
+                b"ALPH" if !alpha && !pixels && rest.starts_with(b"VP8 ") => {
+                    let count = alpha_size.ok_or(INVALID)?;
+                    if size < 2
+                        || data[0] & 0xe2 != 0
+                        || (data[0] & 1 == 0 && size as u64 != count + 1)
+                    {
+                        return Err(INVALID.into());
+                    }
+                    alpha = true;
+                    self.riff_chunk(tag, data);
+                }
                 b"VP8 " | b"VP8L" if !pixels => {
+                    if &tag == b"VP8 " && alpha != alpha_size.is_some() {
+                        return Err(INVALID.into());
+                    }
                     pixels = true;
                     self.riff_chunk(tag, data);
                 }
@@ -652,9 +766,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source.jpg");
         let bytes = jpeg_with(&[
+            (224, b"JFXX\0\x13\x02\x01secret"),
             (225, &[b"Exif\0\0".as_slice(), &private_exif()].concat()),
             (225, b"http://ns.adobe.com/xap/1.0/\0secret"),
-            (237, b"Photoshop 3.0\0secret"),
+            (
+                237,
+                b"Photoshop 3.0\08BIM\x04\x04\0\0\0\0\0\x0b\x1c\x02\x05\0\x06secret\0",
+            ),
             (254, b"secret"),
         ]);
         std::fs::write(&source, &bytes).unwrap();
@@ -727,6 +845,95 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_jfxx_thumbnails() {
+        for thumbnail in [
+            b"JFXX\0".as_slice(),
+            b"JFXX\0\x13\x02\x02a",
+            b"JFXX\0\x10bad",
+        ] {
+            rejects_without_copy("jpg", jpeg_with(&[(224, thumbnail)]));
+        }
+    }
+
+    fn rejects_without_copy(ext: &str, bytes: Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("private.{ext}"));
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(clean(&path, &path, false).is_err());
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn rejects_invalid_png_times_even_with_valid_crc() {
+        for field in [b"tIMEsecret".as_slice(), b"tIME\x07\xea\x0d\x01\0\0\0"] {
+            let mut png = picture(ImageFormat::Png);
+            let size = ((field.len() - 4) as u32).to_be_bytes();
+            png.splice(
+                33..33,
+                [
+                    size.as_slice(),
+                    field,
+                    &crc32fast::hash(field).to_be_bytes(),
+                ]
+                .concat(),
+            );
+            rejects_without_copy("png", png);
+        }
+    }
+
+    fn with_alpha(lossless: bool, declared: bool, count: u8) -> Vec<u8> {
+        let frame = if lossless {
+            picture(ImageFormat::WebP)
+        } else {
+            webp::Encoder::from_rgb(&[65; 9 * 4 * 3], 9, 4)
+                .encode(80.0)
+                .to_vec()
+        };
+        let mut out = frame[..12].to_vec();
+        out.extend(b"VP8X\x0a\0\0\0\0\0\0\0\x08\0\0\x03\0\0");
+        out[20] = if declared { 16 } else { 0 };
+        for _ in 0..count {
+            out.extend(b"ALPH\x25\0\0\0\0");
+            out.extend([128; 36]);
+            out.push(0);
+        }
+        out.extend(&frame[12..]);
+        let size = (out.len() as u32 - 8).to_le_bytes();
+        out[4..8].copy_from_slice(&size);
+        out
+    }
+
+    #[test]
+    fn rejects_undeclared_duplicate_misplaced_or_missing_alpha() {
+        let mut reserved = with_alpha(false, true, 1);
+        reserved[38] = 0x80;
+        let mut wrong_size = with_alpha(false, true, 1);
+        wrong_size[34] += 1; // Count the pad byte as an extra sample.
+        for invalid in [
+            with_alpha(true, true, 1),
+            with_alpha(false, false, 1),
+            with_alpha(false, true, 2),
+            with_alpha(false, true, 0),
+            reserved,
+            wrong_size,
+        ] {
+            rejects_without_copy("webp", invalid);
+        }
+    }
+
+    #[test]
+    fn preserves_required_lossy_alpha() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.webp");
+        let bytes = with_alpha(false, true, 1);
+        std::fs::write(&path, &bytes).unwrap();
+        let saved = clean(&path, &path, false).unwrap().path;
+        assert_eq!(std::fs::read(saved).unwrap(), bytes);
+        assert_eq!(decode(&bytes).unwrap().to_rgba8()[(0, 0)][3], 128);
+    }
+
+    #[test]
     fn refuses_unrecognized_fields_truncation_and_trailing_data() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.jpg");
@@ -738,6 +945,9 @@ mod tests {
             jpeg_with(&[(225, b"Exif\0\0bad")]),
             jpeg_with(&[(225, &[b"Exif\0\0".as_slice(), &unknown].concat())]),
             jpeg_with(&[(231, b"unknown")]),
+            jpeg_with(&[(237, b"Photoshop 3.0\0")]),
+            jpeg_with(&[(226, b"ICC_PROFILE\0")]),
+            jpeg_with(&[(225, b"http://ns.adobe.com/xap/1.0/\0")]),
             truncated,
             [picture(ImageFormat::Jpeg), b"secret".to_vec()].concat(),
         ] {
