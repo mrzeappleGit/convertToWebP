@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -66,6 +66,20 @@ export const tools: Tool[] = [
     keywords: ["snapshot", "screenshot", "still", "poster", "scrub", "jpg"],
     accepts: videos,
     load: () => import("../components/Thumbnail").then(m => ({ default: m.Thumbnail })),
+  },
+  {
+    id: "gif", name: "Video to GIF", category: "Video", icon: "GIF",
+    purpose: "Turn a video clip into a looping animation.",
+    keywords: ["animated", "palette", "trim", "fps", "silent"],
+    accepts: videos,
+    load: () => import("../components/Gif").then(m => ({ default: m.Gif })),
+  },
+  {
+    id: "audio", name: "Audio Extractor", category: "Video", icon: "♫",
+    purpose: "Save a video's first audio track as MP3, WAV or FLAC.",
+    keywords: ["sound", "music", "rip", "bitrate"],
+    accepts: videos,
+    load: () => import("../components/Audio").then(m => ({ default: m.Audio })),
   },
   {
     id: "svg", name: "Image Mapping", category: "Design", icon: "◎",

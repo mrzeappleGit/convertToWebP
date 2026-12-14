@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Thumbnail } from "../components/Thumbnail";
+import { Gif } from "../components/Gif";
+import { Audio } from "../components/Audio";
 import { InputProvider } from "../workspace/InputProvider";
 import { SessionProvider } from "../workspace/SessionProvider";
 import { ToolContext } from "../workspace/session";
@@ -12,6 +14,79 @@ afterEach(() => vi.resetAllMocks());
 const button = (name: string) => screen.getByRole("button", { name });
 const latestFrame = "data:image/png;base64,AQID";
 const path = "portrait.mp4";
+
+async function openExport(id: "gif" | "audio", hasAudio = true, duration = 2, width = 270) {
+  const targets = ["out." + (id === "gif" ? "gif" : "mp3"), null, "next.wav"];
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "pick_file") return path;
+    if (cmd === "inspect_input") return { path, kind: "file", hasImages: false };
+    if (cmd === "media_info") return { width, height: 480, duration, hasAudio };
+    if (cmd === "preview_frame") return latestFrame;
+    if (cmd === "save_file_dialog") return targets.shift();
+    if (cmd === "export_gif") return "out (2).gif";
+    if (cmd === "gif_preview") return new ArrayBuffer(123);
+    if (cmd === "extract_audio") return "out (2).mp3";
+    throw Error(cmd);
+  });
+  render(<SessionProvider><InputProvider><ToolContext.Provider value={{ id, active: true }}>
+    {id === "gif" ? <Gif /> : <Audio />}
+  </ToolContext.Provider></InputProvider></SessionProvider>);
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.click(button("Open video"));
+  await screen.findByTitle(path);
+}
+
+it("defaults to the whole short clip and previews only the actual GIF, preserving it on cancel", async () => {
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:test", revokeObjectURL: vi.fn() });
+  try {
+    await openExport("gif", false);
+    expect(invoke).toHaveBeenCalledWith("preview_frame", { path, seconds: 0 });
+    expect(screen.getByText(/270 × 480 px · 2.00 s/, { selector: "p" })).toBeVisible();
+    fireEvent.click(button("Save GIF"));
+    expect(await screen.findByRole("img")).toHaveAttribute("src", "blob:test");
+    expect(invoke).toHaveBeenCalledWith("export_gif", {path, start: 0, end: 2, width: 270, fps: 12, colors: 256, target: "out.gif"});
+    expect(invoke).toHaveBeenCalledWith("gif_preview", {path:"out (2).gif"});
+    expect(screen.getByText("Saved: out (2).gif")).toBeVisible();
+    expect(screen.getByText(/123 bytes/)).toBeVisible();
+    await act(async () => { fireEvent.click(button("Save GIF")); });
+    expect(button("Send to")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Colors"), {target:{value:"64"}});
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByText("Send to")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("limits long video defaults and validates the GIF before asking for a destination", async () => {
+  await openExport("gif", true, 100, 960);
+  expect(screen.getByText(/480 × 240 px · 5.00 s/)).toBeVisible();
+  for (const [field,value,reset] of [["Start (s)","5","0"],["End (s)","101","5"],["Width (px)","1.5","480"],["Width (px)","4097","480"]]) {
+    fireEvent.change(screen.getByLabelText(field), {target:{value}});
+    expect(button("Save GIF")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(field), {target:{value:reset}});
+    expect(button("Save GIF")).toBeEnabled();
+  }
+  expect(invoke).not.toHaveBeenCalledWith("save_file_dialog",expect.anything());
+});
+
+it("explains silent videos without submitting an audio job", async () => {
+  await openExport("audio", false);
+  expect(screen.getByText(/no audio/i)).toBeVisible();
+  expect(button("Extract audio")).toBeDisabled();
+});
+
+it("extracts MP3 at 192 kbps and hides bitrate for lossless formats", async () => {
+  await openExport("audio");
+  fireEvent.click(button("Extract audio"));
+  await screen.findByText("Saved: out (2).mp3");
+  expect(invoke).toHaveBeenCalledWith("extract_audio", {path,format:"mp3",bitrate:192,target:"out.mp3"});
+  fireEvent.change(screen.getByLabelText("Bitrate"), {target:{value:"320"}});
+  expect(screen.queryByText("Send to")).toBeNull();
+  for (const value of ["wav","flac"]) {
+    fireEvent.change(screen.getByLabelText("Format"), {target:{value}});
+    expect(screen.queryByLabelText("Bitrate")).toBeNull();
+  }
+});
 
 function openThumbnail(preview: (seconds: number, source: string) => Promise<string>, replacement = "bad.mp4") {
   const sources = [path, replacement];

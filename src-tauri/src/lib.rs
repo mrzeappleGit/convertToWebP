@@ -1272,6 +1272,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             media::media_info, media::preview_frame, media::save_frame,
+            media::export_gif, media::gif_preview, media::extract_audio,
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
             exports::read_json,
             assets::encode_raster, assets::decode_raster, assets::save_raster,

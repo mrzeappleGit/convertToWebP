@@ -251,9 +251,380 @@ pub async fn save_frame(
     .map_err(|e| e.to_string())?
 }
 
+fn validate_range(start: f64, end: f64, duration: f64) -> Result<(), String> {
+    validate_time(start, duration)?;
+    validate_time(end, duration)?;
+    if end <= start {
+        return Err("End time must be after start time.".into());
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct GifOptions {
+    start: f64,
+    end: f64,
+    width: u32,
+    fps: u32,
+    colors: u32,
+}
+
+impl GifOptions {
+    fn dimensions(self, info: &MediaInfo) -> Result<(u32, u32), String> {
+        validate_range(self.start, self.end, info.duration)?;
+        let height = (self.width as f64 * info.height as f64 / info.width as f64).round() as u32;
+        if !(1..=4096).contains(&self.width) || !(1..=4096).contains(&height) {
+            return Err("Each GIF dimension must be between 1 and 4096 pixels.".into());
+        }
+        if !(1..=50).contains(&self.fps) || !(4..=256).contains(&self.colors) {
+            return Err("Choose 1–50 fps and 4–256 colors.".into());
+        }
+        // Bound both encoding work and memory needed to play the finished GIF.
+        let frames = ((self.end - self.start) * self.fps as f64).round().max(1.) as u32;
+        if frames > 6000 || self.width as u64 * height as u64 * frames as u64 > 64_000_000 {
+            return Err("Keep the GIF within 6,000 frames and 64 million total pixels.".into());
+        }
+        Ok((height, frames))
+    }
+}
+
+fn stage(target: &Path) -> Result<NamedTempFile, String> {
+    NamedTempFile::new_in(target.parent().ok_or("Choose a destination.")?)
+        .map_err(|e| e.to_string())
+}
+
+fn encode(cmd: &mut Command, output: &NamedTempFile) -> Result<(), String> {
+    // Only the private, empty staging file may be overwritten.
+    let result = cmd
+        .arg("-y")
+        .arg(output.path())
+        .output()
+        .map_err(|e| format!("Failed to run FFmpeg: {e}"))?;
+    let size = output
+        .as_file()
+        .metadata()
+        .map_err(|e| e.to_string())?
+        .len();
+    if !result.status.success() || size == 0 {
+        return Err(format!(
+            "Could not encode media. {}",
+            diagnostic(&result.stderr)
+        ));
+    }
+    Ok(())
+}
+
+fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Result<String, String> {
+    let (height, frames) = options.dimensions(&inspect(exe, path)?)?;
+    let GifOptions {
+        start,
+        width,
+        fps,
+        colors,
+        ..
+    } = options;
+    // Keep a short lead-in for low frame rates and hold the final decoded
+    // frame for ranges ending between timestamps. Trim by frame count so
+    // even a selection shorter than one output frame gets an image.
+    let seek = (start - 2.).max(0.);
+    let input = || {
+        let mut cmd = ffmpeg_command(exe);
+        cmd.args([
+            "-v",
+            "error",
+            "-xerror",
+            "-ss",
+            &format!("{seek:.6}"),
+            "-i",
+            path,
+        ]);
+        cmd
+    };
+    let offset = start - seek;
+    let filter = format!(
+        "setpts=PTS-{offset:.6}/TB,fps={fps}:start_time=0:round=up,\
+         tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},\
+         scale={width}:{height}:flags=lanczos,setsar=1"
+    );
+    // Two passes avoid queuing the entire clip while palettegen analyses it.
+    let palette = stage(target)?;
+    encode(
+        input().args([
+            "-map",
+            "0:V:0",
+            "-vf",
+            &format!("{filter},palettegen=max_colors={colors}"),
+            "-frames:v",
+            "1",
+            "-c:v",
+            "png",
+            "-f",
+            "image2pipe",
+        ]),
+        &palette,
+    )?;
+    let file = stage(target)?;
+    encode(
+        input()
+            .args(["-protocol_whitelist", "file", "-i"])
+            .arg(palette.path())
+            .args([
+                "-filter_complex",
+                &format!("[0:V:0]{filter}[frames];[frames][1:v]paletteuse[out]"),
+                "-map",
+                "[out]",
+                "-an",
+                "-loop",
+                "0",
+                "-f",
+                "gif",
+            ]),
+        &file,
+    )?;
+    publish(file, target)
+}
+
+fn write_audio(
+    exe: &Path,
+    path: &str,
+    format: &str,
+    bitrate: u32,
+    target: &Path,
+) -> Result<String, String> {
+    if !inspect(exe, path)?.has_audio {
+        return Err("This video has no audio track.".into());
+    }
+    let mut cmd = ffmpeg_command(exe);
+    cmd.args(["-v", "error", "-xerror", "-i", path, "-map", "0:a:0", "-vn"]);
+    match format {
+        "mp3" if matches!(bitrate, 96 | 128 | 160 | 192 | 256 | 320) => {
+            cmd.args(["-c:a", "libmp3lame", "-b:a", &format!("{bitrate}k")])
+        }
+        "wav" => cmd.args(["-c:a", "pcm_s16le"]),
+        "flac" => cmd.args(["-c:a", "flac"]),
+        _ => return Err("Choose WAV, FLAC or a supported MP3 bitrate.".into()),
+    };
+    let file = stage(target)?;
+    encode(cmd.args(["-abort_on", "empty_output", "-f", format]), &file)?;
+    publish(file, target)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn export_gif(
+    app: tauri::AppHandle,
+    path: String,
+    start: f64,
+    end: f64,
+    width: u32,
+    fps: u32,
+    colors: u32,
+    target: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        write_gif(
+            &find_ffmpeg(&app)?,
+            &path,
+            GifOptions {
+                start,
+                end,
+                width,
+                fps,
+                colors,
+            },
+            Path::new(&target),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn gif_preview(path: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut bytes = vec![0; 6];
+        file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes != b"GIF89a" && bytes != b"GIF87a" {
+            return Err("Could not preview the saved GIF.".into());
+        }
+        const LIMIT: usize = 128 * 1024 * 1024;
+        file.take((LIMIT + 1 - bytes.len()) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > LIMIT {
+            return Err("The saved GIF exceeds the 128 MiB preview limit.".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn extract_audio(
+    app: tauri::AppHandle,
+    path: String,
+    format: String,
+    bitrate: u32,
+    target: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        write_audio(
+            &find_ffmpeg(&app)?,
+            &path,
+            &format,
+            bitrate,
+            Path::new(&target),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gif_limits() {
+        assert!(validate_range(3.0, 2.0, 5.0).is_err());
+        assert!(validate_range(0., 2., 2.).is_ok());
+        for (start, end) in [(0., 0.), (-1., 0.1), (1., 2.01), (0., f64::NAN)] {
+            assert!(validate_range(start, end, 2.).is_err());
+        }
+        let info = MediaInfo {
+            duration: 2.,
+            width: 270,
+            height: 480,
+            has_audio: true,
+        };
+        let options = GifOptions {
+            start: 0.,
+            end: 2.,
+            width: 270,
+            fps: 12,
+            colors: 256,
+        };
+        assert_eq!(options.dimensions(&info).unwrap(), (480, 24));
+        for invalid in [
+            GifOptions {
+                width: 0,
+                ..options
+            },
+            GifOptions {
+                width: 4000,
+                ..options
+            },
+            GifOptions {
+                colors: 257,
+                ..options
+            },
+            GifOptions { fps: 0, ..options },
+        ] {
+            assert!(invalid.dimensions(&info).is_err());
+        }
+    }
+
+    #[test]
+    fn looping_gifs_and_full_first_audio_track() {
+        use image::AnimationDecoder;
+        let exe = Path::new("ffmpeg");
+        if ffmpeg_command(exe).arg("-version").output().is_err() {
+            eprintln!("Skipping FFmpeg integration test. Install ffmpeg on PATH.");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("portrait.mp4");
+        let path = input.to_str().unwrap();
+        assert!(ffmpeg_command(exe)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=270x480:r=24:d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=d=0.4",
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-map",
+                "2:a",
+                "-c:v",
+                "mpeg4",
+                path
+            ])
+            .status()
+            .unwrap()
+            .success());
+        let options = GifOptions {
+            start: 0.,
+            end: 2.,
+            width: 270,
+            fps: 12,
+            colors: 256,
+        };
+        let target = dir.path().join("loop.gif");
+        std::fs::write(&target, b"keep").unwrap();
+        let save = |opts| write_gif(exe, path, opts, &target).unwrap();
+        let (full, short) = std::thread::scope(|s| {
+            let first = s.spawn(|| save(options));
+            let second = save(GifOptions {
+                start: 1.99,
+                colors: 32,
+                ..options
+            });
+            (first.join().unwrap(), second)
+        });
+        assert_ne!(full, short);
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        for (file, count) in [(full, 24), (short, 1)] {
+            let bytes = std::fs::read(file).unwrap();
+            assert!(bytes
+                .windows(16)
+                .any(|w| w == b"NETSCAPE2.0\x03\x01\x00\x00\x00"));
+            let gif = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).unwrap();
+            let frames = gif.into_frames().collect_frames().unwrap();
+            assert_eq!(frames.len(), count);
+            assert_eq!(frames[0].buffer().dimensions(), (270, 480));
+            if count == 24 {
+                let duration: u32 = frames
+                    .iter()
+                    .map(|frame| {
+                        let (n, d) = frame.delay().numer_denom_ms();
+                        n / d
+                    })
+                    .sum();
+                assert!(duration.abs_diff(2000) <= 20);
+            } else {
+                let palette: std::collections::HashSet<_> =
+                    frames[0].buffer().pixels().map(|p| p.0).collect();
+                assert!(palette.len() <= 32);
+            }
+        }
+        for format in ["mp3", "wav", "flac"] {
+            let target = dir.path().join(format!("track.{format}"));
+            let audio = write_audio(exe, path, format, 192, &target).unwrap();
+            let decoded = ffmpeg_command(exe)
+                .args([
+                    "-v", "error", "-i", &audio, "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1",
+                ])
+                .output()
+                .unwrap();
+            assert!(decoded.status.success());
+            assert!((decoded.stdout.len() as f64 / 16000. - 2.).abs() < 0.1);
+        }
+    }
 
     #[test]
     fn damaged_video_diagnostics_fit_in_the_panel() {
@@ -321,6 +692,11 @@ mod tests {
             .success());
         let info = inspect(exe, path).unwrap();
         assert!(!info.has_audio);
+        assert!(
+            write_audio(exe, path, "wav", 192, &dir.path().join("silent.wav"))
+                .unwrap_err()
+                .contains("no audio")
+        );
         let preview = capture(exe, path, 1.999, "png", true).unwrap();
         let image = image::load_from_memory(&preview).unwrap();
         assert!(image.height() <= 800 && image.width() * 5 == image.height() * 2);
