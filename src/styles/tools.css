@@ -62,3 +62,34 @@
   background: repeating-conic-gradient(var(--surface-3) 0 25%, var(--surface-1) 0 50%) 0 / 10px 10px;
   outline: 1px solid var(--border);
 }
+
+.palette-preview {
+  display: block;
+  width: min(100%, 420px);
+  height: 132px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: repeating-conic-gradient(var(--surface-3) 0 25%, var(--surface-1) 0 50%) 0 / 14px 14px;
+}
+
+.palette-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.palette-swatches li {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.palette-chip { display: block; height: 60px; border-bottom: 1px solid var(--border); }
+.palette-color { display: grid; gap: 3px; padding: 8px; }
+.palette-color .tool-row { gap: 5px; }
+.palette-color .wwk-btn { padding: 4px 7px; }

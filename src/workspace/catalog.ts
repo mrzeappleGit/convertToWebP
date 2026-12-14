@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "renamer" | "pdf" | "text";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "renamer" | "pdf" | "text";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text";
 
 export interface Tool {
@@ -66,6 +66,13 @@ export const tools: Tool[] = [
     keywords: ["trace", "vector", "polygon"],
     accepts: images,
     load: () => import("../components/SvgGenerator").then(m => ({ default: m.SvgGenerator })),
+  },
+  {
+    id: "palette", name: "Color Palette Extractor", category: "Design", icon: "◉",
+    purpose: "Find dominant image colors and export a CSS palette.",
+    keywords: ["swatch", "hex", "rgb", "colour", "custom properties"],
+    accepts: images,
+    load: () => import("../components/Palette").then(m => ({ default: m.Palette })),
   },
   {
     id: "renamer", name: "File Renamer", category: "Files & PDFs", icon: "✏",

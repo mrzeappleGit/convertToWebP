@@ -10,6 +10,7 @@ describe("tool catalog", () => {
       ["video", "Video Converter", "Video"],
       ["vcompress", "Video Compressor", "Video"],
       ["svg", "Image Mapping", "Design"],
+      ["palette", "Color Palette Extractor", "Design"],
       ["renamer", "File Renamer", "Files & PDFs"],
       ["pdf", "PDF to Image", "Files & PDFs"],
       ["text", "Text Formatter", "Text"],
@@ -19,7 +20,7 @@ describe("tool catalog", () => {
 
 describe("compatible", () => {
   it.each([
-    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["converter", "crop", "favicon", "renamer", "svg"] },
+    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["converter", "crop", "favicon", "palette", "renamer", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
     { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["renamer", "vcompress", "video"] },
     { extensions: ["PDF"], ids: ["pdf", "renamer"] },
@@ -44,7 +45,7 @@ describe("compatible", () => {
 
   it("excludes the sender", () => {
     expect(compatible({ path: "A.PNG", kind: "file", hasImages: false }, "crop").map(t => t.id).sort())
-      .toEqual(["converter", "favicon", "renamer", "svg"]);
+      .toEqual(["converter", "favicon", "palette", "renamer", "svg"]);
   });
 });
 
@@ -55,6 +56,7 @@ describe("searchTools", () => {
 
   it("matches task synonyms", () => {
     expect(searchTools("website ico", [])[0].id).toBe("favicon");
+    expect(searchTools("swatch hex", []).map(t => t.id)).toEqual(["palette"]);
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
   });
 
@@ -64,7 +66,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "favicon", "renamer", "converter", "svg", "pdf", "vcompress", "video"]);
+      .toEqual(["text", "crop", "palette", "favicon", "renamer", "converter", "svg", "pdf", "vcompress", "video"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

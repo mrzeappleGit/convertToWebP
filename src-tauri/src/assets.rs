@@ -10,6 +10,8 @@ use image::{
 };
 use serde::Serialize;
 use std::{
+    cmp::Reverse,
+    collections::BTreeMap,
     fs,
     io::{BufReader, Cursor, Write},
     path::Path,
@@ -111,6 +113,118 @@ fn inspect(path: &Path) -> Result<Art, Failure> {
 pub async fn inspect_art(path: String) -> Result<Art, String> {
     tauri::async_runtime::spawn_blocking(move || {
         inspect(Path::new(&path)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+type Rgb = [u8; 3];
+
+fn color_distance(a: Rgb, b: Rgb) -> u32 {
+    a.into_iter()
+        .zip(b)
+        .map(|(x, y)| (i32::from(x) - i32::from(y)).pow(2) as u32)
+        .sum()
+}
+
+fn palette(path: &Path, count: usize) -> Result<Vec<String>, Failure> {
+    let (art, _) = read_art(path)?;
+    let pixels = art.as_raw();
+    let total = (pixels.len() / 4) as u64;
+    let samples = total.min(16_384);
+    let mut histogram = BTreeMap::<Rgb, u64>::new();
+    // Take one original pixel from each stratum. Jitter avoids repeatedly
+    // selecting the same phase of a regular pattern in large images.
+    let mut random = 0x9e37_79b9_u32;
+    for i in 0..samples {
+        let start = i * total / samples;
+        let end = (i + 1) * total / samples;
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let index = ((start + (u64::from(random) * (end - start) >> 32)) * 4) as usize;
+        let [r, g, b, alpha] = pixels[index..index + 4].try_into().unwrap();
+        if alpha > 0 {
+            *histogram.entry([r, g, b]).or_default() += u64::from(alpha);
+        }
+    }
+    let colors: Vec<_> = histogram.into_iter().collect();
+    let mut ranked = if colors.len() <= count {
+        colors
+    } else {
+        cluster_colors(&colors, count)
+    };
+    ranked.sort_unstable_by_key(|&(rgb, weight)| (Reverse(weight), rgb));
+    Ok(ranked
+        .into_iter()
+        .map(|([r, g, b], _)| format!("#{:02X}{:02X}{:02X}", r, g, b))
+        .collect())
+}
+
+fn cluster_colors(colors: &[(Rgb, u64)], count: usize) -> Vec<(Rgb, u64)> {
+    let mut centers = Vec::new();
+    let mut distances = vec![u32::MAX; colors.len()];
+    for _ in 0..count {
+        let (seed, _) = colors
+            .iter()
+            .zip(&distances)
+            .max_by_key(|&(&(_, weight), &distance)| weight * u64::from(distance))
+            .unwrap();
+        centers.push(seed.0);
+        for (&(rgb, _), distance) in colors.iter().zip(&mut distances) {
+            *distance = (*distance).min(color_distance(rgb, seed.0));
+        }
+    }
+
+    let mut assignments = vec![0; colors.len()];
+    let mut weights = vec![0; count];
+    for _ in 0..12 {
+        weights.fill(0);
+        let mut sums = vec![[0; 3]; count];
+        for (&(rgb, weight), assignment) in colors.iter().zip(&mut assignments) {
+            let index = (0..count)
+                .min_by_key(|&i| color_distance(rgb, centers[i]))
+                .unwrap();
+            *assignment = index;
+            weights[index] += weight;
+            for (sum, value) in sums[index].iter_mut().zip(rgb) {
+                *sum += u64::from(value) * weight;
+            }
+        }
+
+        let mut next = centers.clone();
+        let mut nearest = vec![u32::MAX; count];
+        let means: Vec<Rgb> = sums
+            .into_iter()
+            .zip(&weights)
+            .map(|(sum, &weight)| sum.map(|value| ((value + weight / 2) / weight.max(1)) as u8))
+            .collect();
+        // Use the nearest real color in each cluster as its swatch. This
+        // preserves source colors even when a cluster spans distinct hues.
+        for (&(rgb, _), &index) in colors.iter().zip(&assignments) {
+            let distance = color_distance(rgb, means[index]);
+            if distance < nearest[index] {
+                nearest[index] = distance;
+                next[index] = rgb;
+            }
+        }
+        if next == centers {
+            break;
+        }
+        centers = next;
+    }
+    centers
+        .into_iter()
+        .zip(weights)
+        .filter(|&(_, weight)| weight > 0)
+        .collect()
+}
+
+#[tauri::command]
+pub async fn extract_palette(path: String, count: usize) -> Result<Vec<String>, String> {
+    if !(2..=10).contains(&count) {
+        return Err("Choose between 2 and 10 colors.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        palette(Path::new(&path), count).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -266,6 +380,50 @@ pub async fn export_icons(
 mod tests {
     use super::*;
     use image::{codecs::gif::GifEncoder, Frame};
+
+    #[test]
+    fn palette_weights_opacity_and_orders_colors_stably() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("palette.png");
+        let mut input = RgbaImage::from_pixel(1024, 4, Rgba([0, 255, 0, 0]));
+        input.save(&path).unwrap();
+        let transparent = palette(&path, 5).unwrap();
+        assert!(transparent.is_empty());
+
+        for (x, _, pixel) in input.enumerate_pixels_mut() {
+            if x % 2 == 0 {
+                *pixel = Rgba([255, 0, 0, 255]);
+            }
+        }
+        input.save(&path).unwrap();
+        assert_eq!(palette(&path, 5).unwrap(), ["#FF0000"]);
+
+        let input = RgbaImage::from_fn(1024, 128, |x, _| match x % 4 {
+            0 => Rgba([0, 255, 0, 0]),
+            1 => Rgba([255, 0, 0, 255]),
+            _ => Rgba([0, 0, 255, 64]),
+        });
+        input.save(&path).unwrap();
+        for _ in 0..3 {
+            assert_eq!(palette(&path, 5).unwrap(), ["#FF0000", "#0000FF"]);
+        }
+    }
+
+    #[test]
+    fn palette_clusters_shades_into_existing_colors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("shades.png");
+        let input = RgbaImage::from_fn(36, 4, |x, _| match x / 12 {
+            0 => Rgba([230 + 10 * (x % 3) as u8, 0, 0, 255]),
+            1 => Rgba([0, 0, 230 + 10 * (x % 3) as u8, 255]),
+            _ => Rgba([0, 230 + 10 * (x % 3) as u8, 0, 64]),
+        });
+        input.save(&path).unwrap();
+        let expected = ["#0000F0", "#F00000", "#00F000"];
+        for _ in 0..3 {
+            assert_eq!(palette(&path, 3).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn transparent_pixels_do_not_tint_icons_or_preview() {

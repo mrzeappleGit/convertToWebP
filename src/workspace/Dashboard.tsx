@@ -13,6 +13,7 @@ const icons = {
   "Files & PDFs": "M2 6a2 2 0 0 1 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20",
   Text: "M3 6V4h18v2M12 4v16M8 20h8",
   favicon: "M3 4h18v16H3zM3 9h18M6 6.5h1M9 6.5h1M9 13h6v4H9z",
+  palette: "M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.5-3.3 1.6 1.6 0 0 1 1.2-2.7H18a3 3 0 0 0 3-3 9 9 0 0 0-9-9ZM7 10h.01M11 7h.01M16 8h.01M7 15h.01",
   crop: "M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",
   pdf: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6M9 17h4",
   vcompress: "M3 3l6 6M3 9h6V3M21 21l-6-6M15 21v-6h6M15 9l6-6M15 3v6h6M9 15l-6 6M3 15h6v6",

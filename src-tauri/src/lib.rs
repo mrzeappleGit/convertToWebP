@@ -1266,7 +1266,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            assets::inspect_art, assets::export_icons, exports::save_text,
+            assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
             pick_file,
             pick_folder,
             save_file_dialog,
