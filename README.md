@@ -190,7 +190,7 @@ Choose **Open PDF** to start a list, then **Add PDF** to merge another document.
 
 The default export keeps text and vectors. **Downsample large RGB images** can reduce image detail. Check the quality preview before exporting. Each input and output is limited to 64 MiB, with 128 MiB total per set.
 
-An export can contain up to 100 files and 2,000 selected page references. Password-protected PDFs and signature fields are unsupported. Links to omitted pages may be removed or stop export. Check forms and bookmarks separately before distributing a copy.
+An export can contain up to 100 files and 2,000 selected page references. Password-protected PDFs, signature fields, interactive forms and optional layers are unsupported. Links to omitted pages may be removed or stop export. If selected and omitted pages share graphics, a partial export or single-page compression preview may be blocked to keep excluded content out of the result. Try exporting all pages together. Check bookmarks before distributing a copy.
 
 ## Themes
 
