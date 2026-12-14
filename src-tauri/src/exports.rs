@@ -42,9 +42,37 @@ pub async fn save_text(path: String, content: String) -> Result<String, String> 
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn read_json(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_json_text(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn read_json_text(path: &Path) -> Result<String, String> {
+    let mut text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if text.starts_with('\u{feff}') {
+        text.replace_range(..'\u{feff}'.len_utf8(), "");
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_utf8_json_without_changing_its_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.json");
+        let source = r#"{"café":9007199254740993,"café":"\u00e9"}"#;
+        std::fs::write(&path, source).unwrap();
+        assert_eq!(read_json_text(&path).unwrap(), source);
+        std::fs::write(&path, format!("\u{feff}{source}")).unwrap();
+        assert_eq!(read_json_text(&path).unwrap(), source);
+        std::fs::write(&path, [0xff]).unwrap();
+        assert!(read_json_text(&path).is_err());
+    }
 
     #[test]
     fn concurrent_exports_preserve_original() {

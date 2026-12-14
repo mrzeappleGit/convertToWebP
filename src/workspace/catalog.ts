@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text";
-export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json";
+export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
   id: ToolId;
@@ -108,6 +108,13 @@ export const tools: Tool[] = [
     keywords: ["lowercase", "uppercase", "title", "camelCase", "kebab-case", "snake_case"],
     accepts: [],
     load: () => import("../components/TextFormatter").then(m => ({ default: m.TextFormatter })),
+  },
+  {
+    id: "json", name: "JSON Formatter", category: "Developer", icon: "{}",
+    purpose: "Validate, format or minify JSON without changing its values.",
+    keywords: ["pretty print", "beautify", "lint", "indent", "syntax", "compact"],
+    accepts: ["json"],
+    load: () => import("../components/Json").then(m => ({ default: m.Json })),
   },
 ];
 
