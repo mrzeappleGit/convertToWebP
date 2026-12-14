@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { audioFiles } from "../workspace/catalog";
@@ -136,7 +137,16 @@ export function AudioConverter() {
     void track(action()).catch(reason => { clearOutput(); setError(String(reason)); });
   }
 
-  return <ToolPanel title="Audio Converter" busy={busy} error={encoderError || error}
+  return <ToolPanel
+    presets={<Presets tool="audioconvert" disabled={busy || !available.length} draft={{ format, sampleRate, channels, bitrate }}
+      apply={o => {
+        change();
+        setFormat(o.format);
+        setSampleRate(o.sampleRate);
+        setChannels(o.channels);
+        setBitrate(o.bitrate);
+      }} />}
+    title="Audio Converter" busy={busy} error={encoderError || error}
     description="Choose audio files, then run the batch to save new copies in one folder.">
     <div className="tool-row">
       <button className="wwk-btn" disabled={busy} onClick={() =>

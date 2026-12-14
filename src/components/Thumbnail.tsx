@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useLayoutEffect, useState } from "react";
 import { invoke } from "../invoke";
 import { SendTo } from "../workspace/SendTo";
@@ -67,7 +68,13 @@ export function Thumbnail() {
   }
 
   return (
-    <ToolPanel title="Thumbnail Generator" busy={busy} error={previewError || error}
+    <ToolPanel
+      presets={<Presets tool="thumbnail" disabled={busy} draft={{ format }}
+        apply={o => {
+          setFormat(o.format);
+          clearOutput();
+        }} />}
+      title="Thumbnail Generator" busy={busy} error={previewError || error}
       description="Scrub the video or enter a time in seconds. Save the frame at full resolution.">
       <section className="tool-section">
         <MediaSource {...source} />

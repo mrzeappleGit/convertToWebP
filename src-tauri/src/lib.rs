@@ -1,4 +1,5 @@
 mod assets;
+mod library;
 mod background;
 mod models;
 mod jobs;
@@ -1302,6 +1303,10 @@ pub fn run() {
             metadata::inspect_metadata, metadata::clean_photo,
             assets::encode_raster, assets::decode_raster, assets::save_raster,
             assets::validate_raster_file, assets::prepare_comparison,
+            library::save_record,
+            library::list_records,
+            library::load_record,
+            library::delete_record,
             pick_file,
             pick_folder,
             save_file_dialog,

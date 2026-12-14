@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { images } from "../workspace/catalog";
@@ -25,6 +26,8 @@ async function preview(path: string): Promise<Photo> {
 export function Background() {
   const [photo, setPhoto] = useState<Photo>();
   const [alpha, setAlpha] = useState<Uint8Array>();
+  const [brushSize, setBrushSize] = useState(20);
+  const [backdrop, setBackdrop] = useState<"checker" | "light" | "dark">("checker");
   const [format, setFormat] = useState("png");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -48,6 +51,8 @@ export function Background() {
     const next = await track(preview(path));
     if (id !== version.current) throw Error("The selection changed.");
     setPhoto(next);
+    setBrushSize(Math.min(80, Math.max(1, Math.round(next.image.width / 50))));
+    setBackdrop("checker");
     setDirty(false);
     setAlpha(undefined);
   });
@@ -95,7 +100,15 @@ export function Background() {
   }
 
   return (
-    <ToolPanel title="Background Remover" busy={busy} error={error}
+    <ToolPanel
+      presets={<Presets tool="background" disabled={busy || !photo} draft={{ format, brushSize, backdrop }}
+        apply={o => {
+          clearOutput();
+          setFormat(o.format);
+          setBrushSize(o.brushSize);
+          setBackdrop(o.backdrop);
+        }} />}
+      title="Background Remover" busy={busy} error={error}
       description="Run U²-Net locally. Install it in Menu → Optional models. Animated images use the first frame.">
       <div className="tool-row">
         <button className="wwk-btn" disabled={busy}
@@ -119,6 +132,7 @@ export function Background() {
         </>}
       </div>
       {photo && <MaskEditor key={photo.hash + (alpha ? "-edit" : "")} ref={editor} image={photo.image} alpha={alpha} disabled={busy}
+        size={brushSize} setSize={setBrushSize} background={backdrop} setBackground={setBackdrop}
         changed={() => { clearOutput(); setDirty(true); }} />}
       {saved && <SendTo source="background" paths={[saved]} />}
     </ToolPanel>

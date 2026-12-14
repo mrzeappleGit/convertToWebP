@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
@@ -77,6 +78,14 @@ export function VideoCompressor() {
     <div className="wwk-twocol">
       <div className="wwk-panel">
         <div className="wwk-panel-scroll">
+          <Presets tool="vcompress" disabled={busy} draft={{ fmt, size, unit }}
+            apply={o => {
+              setFmt(o.fmt);
+              setSize(o.size);
+              setUnit(o.unit);
+              setResult(null);
+              setError("");
+            }} />
           <Section title="Source Video">
             <div className="wwk-field-row">
               <input className="wwk-input" {...field} disabled={busy} placeholder="Select a video file…" />

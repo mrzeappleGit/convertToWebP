@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useState } from "react";
 import { invoke } from "../invoke";
 import { SendTo } from "../workspace/SendTo";
@@ -63,7 +64,13 @@ export function Gif() {
   }
 
   return (
-    <ToolPanel title="Video to GIF" busy={busy} error={error}
+    <ToolPanel
+      presets={<Presets tool="gif" disabled={busy || !info} draft={options}
+        apply={o => {
+          setOptions({ ...options, ...o });
+          clearOutput();
+        }} />}
+      title="Video to GIF" busy={busy} error={error}
       description="Choose a clip to save as a looping, silent animation.">
       <section className="tool-section">
         <MediaSource {...source} />

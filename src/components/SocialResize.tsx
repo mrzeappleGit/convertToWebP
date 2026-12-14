@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { images } from "../workspace/catalog";
@@ -93,6 +94,7 @@ function Preview({ photo, variant }: { photo: Photo; variant: Variant }) {
 
 export function SocialResize() {
   const [photo, setPhoto] = useState<Photo>();
+  const [previewPaused, setPreviewPaused] = useState(false);
   const [variants, setVariants] = useState(presets);
   const [busy, track] = usePending();
   const [error, setError] = useState("");
@@ -118,11 +120,13 @@ export function SocialResize() {
     const next = await track(loadPhoto(path));
     if (id !== version.current) throw Error("The selection changed.");
     setPhoto(next);
+    setPreviewPaused(false);
     setVariants(presets);
     custom.current = 0;
   });
 
   function edit(next: Variant[]) {
+    setPreviewPaused(false);
     clearOutput();
     setVariants(next);
   }
@@ -176,7 +180,17 @@ export function SocialResize() {
   }
 
   return (
-    <ToolPanel title="Social Media Resizer" busy={busy} error={error || invalid}
+    <ToolPanel
+      presets={<Presets tool="social" disabled={busy || !photo} draft={{ variants: selected }}
+        apply={o => {
+          const sizes = o.variants.map((v, i) => ({
+            ...size("Custom " + (i + 1), +v.width, +v.height), ...v, dirty: true,
+          }));
+          custom.current = sizes.length;
+          edit([...presets.map(v => ({ ...v, selected: false })), ...sizes]);
+          setPreviewPaused(true);
+        }} />}
+      title="Social Media Resizer" busy={busy} error={error || invalid}
       description="Choose sizes and frame each PNG separately. Animated images use the first frame.">
       <div className="tool-row">
         <button className="wwk-btn" disabled={busy}
@@ -187,6 +201,7 @@ export function SocialResize() {
           <button className="wwk-btn" disabled={busy}
             onClick={() => edit([...variants, { ...size("Custom " + ++custom.current, 1080, 1080), dirty: true }])}>Add custom size</button>
         </>}
+        {previewPaused && <button className="wwk-btn" onClick={() => setPreviewPaused(false)}>Preview sizes</button>}
         <button className="wwk-btn primary" disabled={!photo || busy || !!invalid || !selected.length}
           onClick={() => void track(exportAll())}>Export PNGs</button>
         {progress !== undefined && <>
@@ -212,7 +227,7 @@ export function SocialResize() {
               {v.name.startsWith("Custom ") && <button className="wwk-btn" disabled={busy}
                 onClick={() => edit(variants.filter(item => item !== v))}>Remove</button>}
             </div>
-            {dimensionsValid(v) && <Preview variant={v} photo={photo} />}
+            {!previewPaused && dimensionsValid(v) && <Preview variant={v} photo={photo} />}
             <label>Label <input className="wwk-input" aria-label={v.name + " label"} value={v.label}
               disabled={busy} maxLength={64} onChange={e => update(v, { label: e.target.value })} /></label>
             <div className="tool-row">

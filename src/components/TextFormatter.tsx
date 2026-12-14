@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState, useMemo, useEffect } from "react";
 import { useToolStatus } from "../workspace/session";
 import { Section } from "./Section";
@@ -53,6 +54,11 @@ export function TextFormatter() {
   return (
     <div className="wwk-single">
       <div className="wwk-single-inner">
+        <Presets tool="text" disabled={copying} draft={{ mode }}
+          apply={o => {
+            setMode(o.mode);
+            setFeedback("");
+          }} />
         <Section title="Input">
           <textarea className="wwk-textarea" rows={5} value={input}
             onChange={e => setInput(e.target.value)} placeholder="Type or paste text here…" />

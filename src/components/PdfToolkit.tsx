@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useRef, useState } from "react";
 import { publishDocument, readDocument } from "../documents";
 import { inspect, useInputLoader } from "../workspace/inputs";
@@ -152,7 +153,14 @@ export function PdfToolkit() {
     setDirty(false);
   }
 
-  return <ToolPanel title="PDF Toolkit" busy={busy} error={error}
+  return <ToolPanel
+    presets={<Presets tool="pdfkit" disabled={busy || !files.length} draft={{ reduce }}
+      apply={o => {
+        change(rows);
+        setReduce(o.reduce);
+        setPreview(undefined);
+      }} />}
+    title="PDF Toolkit" busy={busy} error={error}
     description="Open a PDF to start a new list. Add more to merge. Up to 64 MiB each and 128 MiB total.">
     <div className="tool-row">
       <button className="wwk-btn" disabled={busy} onClick={() => void open(

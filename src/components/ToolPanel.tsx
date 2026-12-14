@@ -30,16 +30,18 @@ type PanelProps = {
   description?: string;
   busy?: boolean;
   error?: string;
+  presets?: ReactNode;
   children: ReactNode;
 };
 
-export function ToolPanel({ title, description, busy, error, children }: PanelProps) {
+export function ToolPanel({ title, description, busy, error, presets, children }: PanelProps) {
   return (
     <section className="tool-panel" aria-label={title}>
       <div className="tool-body">
         <header>
           <div className="tool-row">
             <h1>{title}</h1>
+            {presets}
             {busy && <span role="status">Working…</span>}
           </div>
           {description && <p className="tool-note">{description}</p>}

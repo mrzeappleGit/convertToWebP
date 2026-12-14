@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState, useRef, useLayoutEffect } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
@@ -130,6 +131,13 @@ export function PdfToImage() {
     <div className="wwk-twocol">
       <div className="wwk-panel">
         <div className="wwk-panel-scroll">
+          <Presets tool="pdf" disabled={busy} draft={{ fmt, quality, margins }}
+            apply={o => {
+              setFmt(o.fmt);
+              setQuality(o.quality);
+              setMargins(o.margins);
+              setOutput(null);
+            }} />
           <Section title="PDF Source">
             <div className="wwk-field-row">
               <input className="wwk-input" {...field} disabled={busy} placeholder="Select a PDF…" />

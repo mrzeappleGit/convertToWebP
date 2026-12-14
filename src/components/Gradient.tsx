@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useToolStatus } from "../workspace/session";
 import { channels, parseHex } from "./colors";
@@ -129,7 +130,14 @@ export function Gradient() {
   }
 
   return (
-    <ToolPanel title="CSS Gradient Generator"
+    <ToolPanel
+      presets={<Presets tool="gradient" disabled={copying} draft={draft}
+        apply={o => {
+          setSelectedStop(undefined);
+          update(() => ({ ...o, nextId: o.stops.length + 1,
+            stops: o.stops.map((stop, i) => ({ ...stop, id: i + 1 })) }));
+        }} />}
+      title="CSS Gradient Generator"
       error={validation || (copyError?.revision === state.revision ? copyError.message : undefined)}>
       <div className="gradient-preview color-checkerboard" role="img" aria-label={validation ? "Last valid gradient preview" : "Gradient preview"}>
         <div style={{ backgroundImage: background }} />

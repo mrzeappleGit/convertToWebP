@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { readDocument } from "../documents";
 import { invoke } from "../invoke";
@@ -32,7 +33,7 @@ async function decode(path: string): Promise<Picture> {
   }
 }
 
-function Comparison({ a, b }: { a: Picture; b: Picture }) {
+function Comparison({ a, b, busy }: { a: Picture; b: Picture; busy: boolean }) {
   const [sideBySide, setSideBySide] = useState(false);
   const [fit, setFit] = useState(true);
   const [zoom, setZoom] = useState(100);
@@ -68,6 +69,12 @@ function Comparison({ a, b }: { a: Picture; b: Picture }) {
 
   return <>
     <div className="tool-row">
+      <Presets tool="compare" disabled={busy} draft={{ sideBySide, fit }}
+        apply={o => {
+          setSideBySide(o.sideBySide);
+          setFit(o.fit);
+          reset();
+        }} />
       <strong>{delta ? "B is " + difference + (delta < 0 ? " smaller" : " larger")
         : "Same file size"}</strong>
       <label><input type="checkbox" checked={sideBySide}
@@ -198,6 +205,6 @@ export function ImageCompare() {
         setPair(current.current);
       }}>Swap sides</button>
     </div>
-    {pair.A && pair.B && <Comparison a={pair.A} b={pair.B} />}
+    {pair.A && pair.B && <Comparison a={pair.A} b={pair.B} busy={busy} />}
   </ToolPanel>;
 }

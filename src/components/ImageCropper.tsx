@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
@@ -329,6 +330,15 @@ export function ImageCropper() {
     }
   };
 
+  function changeAspect(value: string) {
+    setAspect(value);
+    if (crop && value !== "free") {
+      const [aw, ah] = value.split(":").map(Number);
+      const width = Math.min(crop.w, (imageSize.h - crop.y) * aw / ah);
+      setCrop({ ...crop, w: width, h: width * ah / aw });
+    }
+  }
+
   const cropW = crop ? Math.round(crop.w) : 0;
   const cropH = crop ? Math.round(crop.h) : 0;
 
@@ -367,16 +377,15 @@ export function ImageCropper() {
       {/* Controls */}
       <div className="wwk-panel">
         <div className="wwk-panel-scroll" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <Section title="Aspect Ratio">
-            <PillSelector options={ASPECT_OPTIONS} value={aspect} onChange={(v) => {
-              setAspect(v);
-              if (crop && v !== "free") {
-                const [aw, ah] = v.split(":").map(Number);
-                const ratio = aw / ah;
-                const newH = crop.w / ratio;
-                setCrop({ ...crop, h: newH });
-              }
+          <Presets tool="crop" disabled={saving} draft={{ aspect, format, quality }}
+            apply={o => {
+              changeAspect(o.aspect);
+              setQuality(o.quality);
+              setFormat(o.format);
+              setOutput(null);
             }} />
+          <Section title="Aspect Ratio">
+            <PillSelector options={ASPECT_OPTIONS} value={aspect} onChange={changeAspect} />
           </Section>
 
           <Section title="Crop Region">

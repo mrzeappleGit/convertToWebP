@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { useInputLoader } from "../workspace/inputs";
@@ -106,7 +107,14 @@ export function SvgOptimizer() {
 
   const savings = result ? result.beforeBytes - result.afterBytes : 0;
   return (
-    <ToolPanel title="SVG Optimizer" busy={busy} error={error}
+    <ToolPanel
+      presets={<Presets tool="svgopt" disabled={busy} draft={{ precision, removeMetadata }}
+        apply={o => {
+          resetOutput();
+          setPrecision(o.precision);
+          setRemoveMetadata(o.removeMetadata);
+        }} />}
+      title="SVG Optimizer" busy={busy} error={error}
       description="Open a static SVG up to 1 MiB. Scripts, stylesheets and external resources are blocked.">
       <section className="tool-section">
         <div className="tool-row">

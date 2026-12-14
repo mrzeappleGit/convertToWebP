@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useId, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { images } from "../workspace/catalog";
@@ -156,7 +157,15 @@ export function Base64() {
   }
 
   return (
-    <ToolPanel title="Base64 Encoder" busy={busy} error={error}>
+    <ToolPanel
+      presets={<Presets tool="base64" disabled={busy} draft={{ mode, kind, dataUrl }}
+        apply={o => {
+          invalidate();
+          setMode(o.mode);
+          setKind(o.kind);
+          setDataUrl(o.dataUrl);
+        }} />}
+      title="Base64 Encoder" busy={busy} error={error}>
       <div className="tool-row" role="group" aria-label="Operation">
         {(["Encode", "Decode"] as const).map(value => (
           <button type="button" key={value} className={mode === value ? "wwk-btn primary" : "wwk-btn"} aria-pressed={mode === value}

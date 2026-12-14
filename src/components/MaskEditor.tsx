@@ -8,6 +8,10 @@ type Props = {
   alpha?: Uint8Array;
   disabled: boolean;
   changed(): void;
+  size: number;
+  setSize(size: number): void;
+  background: keyof typeof backgrounds;
+  setBackground(background: keyof typeof backgrounds): void;
 };
 
 const backgrounds = {
@@ -70,7 +74,7 @@ class Brush {
   }
 }
 
-export function MaskEditor({ ref, image, alpha, disabled, changed }: Props) {
+export function MaskEditor({ ref, image, alpha, disabled, changed, size, setSize, background, setBackground }: Props) {
   const { width, height } = image;
   const canvas = useRef<HTMLCanvasElement>(null);
   const cursor = useRef<HTMLDivElement>(null);
@@ -78,9 +82,7 @@ export function MaskEditor({ ref, image, alpha, disabled, changed }: Props) {
   const brush = useRef<Brush | null>(null);
   const [undoable, setUndoable] = useState(false);
   const [restore, setRestore] = useState(false);
-  const [size, setSize] = useState(Math.min(80, Math.max(1, Math.round(width / 50))));
   const [zoom, setZoom] = useState(100);
-  const [background, setBackground] = useState<keyof typeof backgrounds>("checker");
   const [position, setPosition] = useState({ x: Math.floor(width / 2), y: Math.floor(height / 2) });
   const [show, setShow] = useState(false);
 

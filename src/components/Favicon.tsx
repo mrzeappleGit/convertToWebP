@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState } from "react";
 import { invoke } from "../invoke";
 import { images } from "../workspace/catalog";
@@ -71,7 +72,15 @@ export function Favicon() {
 
   const sourceSize = art && (crop ? Math.min : Math.max)(art.width, art.height);
   return (
-    <ToolPanel title="Favicon Generator" busy={busy} error={error}
+    <ToolPanel
+      presets={<Presets tool="favicon" disabled={busy} draft={{ crop, solid, color }}
+        apply={o => {
+          setCrop(o.crop);
+          setSolid(o.solid);
+          setColor(o.color);
+          resetOutput();
+        }} />}
+      title="Favicon Generator" busy={busy} error={error}
       description="Create browser icons, an Apple touch icon and a web manifest from one image.">
       <div className="tool-grid">
         <section className="tool-section">

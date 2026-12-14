@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState } from "react";
 import { invoke } from "../invoke";
 import { SendTo } from "../workspace/SendTo";
@@ -36,7 +37,14 @@ export function Audio() {
   }
 
   return (
-    <ToolPanel title="Audio Extractor" busy={busy} error={error}
+    <ToolPanel
+      presets={<Presets tool="audio" disabled={busy || !info} draft={{ format, bitrate }}
+        apply={o => {
+          setFormat(o.format);
+          setBitrate(o.bitrate);
+          clearOutput();
+        }} />}
+      title="Audio Extractor" busy={busy} error={error}
       description="Save the full first audio track from a video.">
       <section className="tool-section">
         <MediaSource {...source} />

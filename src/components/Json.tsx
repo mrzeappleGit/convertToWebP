@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { useInputLoader } from "../workspace/inputs";
@@ -114,7 +115,12 @@ export function Json() {
   }
 
   return (
-    <ToolPanel title="JSON Formatter" busy={busy} error={error}>
+    <ToolPanel
+      presets={<Presets tool="json" disabled={busy} draft={{ indent: draft.indent }}
+        apply={o => {
+          update(draft.input, o.indent, !draft.input && draft.revision === cleanRevision);
+        }} />}
+      title="JSON Formatter" busy={busy} error={error}>
       <section className="tool-section">
         <div className="tool-row">
           <button className="wwk-btn" disabled={busy}

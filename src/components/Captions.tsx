@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "../invoke";
@@ -102,6 +103,7 @@ export function Captions() {
 
   const open = useInputLoader(({ path }) => track(load(path)));
   const invalid = cueError(cues, source?.duration ?? 0);
+  const missingFont = style.font !== "Arial" && !fonts.includes(style.font);
   const blocked = !!invalid || busy || !cues.length;
   const first = page * pageSize;
 
@@ -164,7 +166,15 @@ export function Captions() {
     })());
   }
 
-  return <ToolPanel title="Automatic Captions" busy={busy} error={error}
+  return <ToolPanel
+    presets={<Presets tool="captions" disabled={busy} draft={{ language, ...style }}
+      apply={o => {
+        const { language, ...nextStyle } = o;
+        setLanguage(language);
+        if (source?.render) changeStyle(nextStyle);
+        else setStyle(nextStyle);
+      }} />}
+    title="Automatic Captions" busy={busy} error={error}
     description="Transcribe locally with Whisper Tiny from Menu → Optional models, or add cues by hand.">
     <div className="tool-row">
       <button className="wwk-btn" disabled={busy} onClick={() =>
@@ -202,6 +212,7 @@ export function Captions() {
           : <p className="tool-note">Load up to 30 seconds from any point to check timing.</p>}
         {source.render && <>
           <h2>MP4 style</h2>
+          {missingFont && <p role="alert">Choose an installed font before exporting MP4.</p>}
           <div className="tool-row">
             <label>Position <select className="wwk-input" value={style.position} disabled={busy}
               onChange={e => changeStyle({ position: e.target.value === "top" ? "top" : "bottom" })}>
@@ -213,13 +224,14 @@ export function Captions() {
           </div>
           <label>Font <select className="wwk-input" style={{ maxWidth: "100%" }} value={style.font} disabled={busy}
             onChange={e => changeStyle({ font: e.target.value })}>
+            {missingFont && <option value={style.font} disabled>{style.font} (unavailable)</option>}
             <option>Arial</option>{fonts.map(font => <option key={font}>{font}</option>)}
           </select></label>
         </>}
         {source.video && !source.render && <p className="tool-note">Use SRT or VTT. MP4 needs FFmpeg with libass (ass filter), libx264 and AAC.</p>}
         <div className="tool-row">
           {["srt", "vtt", "mp4"].map(format => <button key={format} className="wwk-btn"
-            disabled={blocked || (format === "mp4" && !source.render)}
+            disabled={blocked || (format === "mp4" && (!source.render || missingFont))}
             onClick={() => void work("write_captions", 0, format)}>Export {format.toUpperCase()}</button>)}
         </div>
         {saved && <SendTo source="captions" paths={[saved]} />}

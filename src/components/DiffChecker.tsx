@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { diffExtensions } from "../workspace/catalog";
@@ -159,7 +160,13 @@ export function DiffChecker() {
   }
 
   return (
-    <ToolPanel title="Diff Checker" busy={busy} error={error}>
+    <ToolPanel
+      presets={<Presets tool="diff" disabled={busy} draft={{ ignoreSpace }}
+        apply={o => {
+          invalidate();
+          setIgnoreSpace(o.ignoreSpace);
+        }} />}
+      title="Diff Checker" busy={busy} error={error}>
       <section className="tool-section">
         <div className="tool-grid">
           {sides.map(side => {

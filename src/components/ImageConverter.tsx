@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
@@ -140,6 +141,21 @@ export function ImageConverter() {
     <div className="wwk-twocol">
       <div className="wwk-panel">
         <div className="wwk-panel-scroll">
+          <Presets tool="converter" disabled={busy} draft={{ format, convert, compress, rename, resize, quality, sizeMode, targetSize, targetUnit, resizePercent }}
+            apply={o => {
+              setFormat(o.format);
+              setConvert(o.convert);
+              setCompress(o.compress);
+              setRename(o.rename);
+              setResize(o.resize);
+              setQuality(o.quality);
+              setSizeMode(o.sizeMode);
+              setTargetSize(o.targetSize);
+              setTargetUnit(o.targetUnit);
+              setResizePercent(o.resizePercent);
+              setResult(null);
+              setProgress(0);
+            }} />
           <Section title="Source">
             <div className="wwk-field-row">
               <input className="wwk-input" {...field} disabled={busy} placeholder="Drop a folder or file…" />

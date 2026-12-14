@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
@@ -71,6 +72,16 @@ export function VideoConverter() {
     <div className="wwk-twocol">
       <div className="wwk-panel">
         <div className="wwk-panel-scroll">
+          <Presets tool="video" disabled={busy} draft={{ fmt, vc, ac, crf, res }}
+            apply={o => {
+              setFmt(o.fmt);
+              setVc(o.vc);
+              setAc(o.ac);
+              setCrf(o.crf);
+              setRes(o.res);
+              setOutput("");
+              setProgress(0);
+            }} />
           <Section title="Source Video">
             <div className="wwk-field-row">
               <input className="wwk-input" {...field} disabled={busy} placeholder="Select a video file…" />

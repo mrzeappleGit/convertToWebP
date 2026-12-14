@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { codeExtensions } from "../workspace/catalog";
@@ -132,7 +133,14 @@ export function CodeFormatter() {
   }
 
   return (
-    <ToolPanel title="Code Formatter" busy={busy} error={error}>
+    <ToolPanel
+      presets={<Presets tool="code" disabled={busy} draft={{ lang, indent }}
+        apply={o => {
+          invalidate();
+          setLang(o.lang);
+          setIndent(o.indent);
+        }} />}
+      title="Code Formatter" busy={busy} error={error}>
       <section className="tool-section">
         <div className="tool-row">
           <button className="wwk-btn" disabled={busy}

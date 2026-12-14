@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import licenses from "../assets/Watermark-licenses.txt?raw";
 import { invoke } from "../invoke";
@@ -47,6 +48,7 @@ function options(draft: Draft, font: string) {
 export function Watermark() {
   const [queue, setQueue] = useState<Photo[]>([]);
   const [selected, setSelected] = useState("");
+  const [previewPaused, setPreviewPaused] = useState(false);
   const [draft, setDraft] = useState(initial);
   const [fonts, setFonts] = useState<string[]>();
   const [error, setError] = useState("");
@@ -58,7 +60,7 @@ export function Watermark() {
   useToolStatus(busy, dirty);
 
   const photo = queue.find(p => p.path === selected) ?? queue[0];
-  const needsFonts = !!photo && !draft.useLogo && !fonts;
+  const needsFonts = !previewPaused && !!photo && !draft.useLogo && !fonts;
   useEffect(() => {
     if (!needsFonts) return;
     let current = true;
@@ -72,10 +74,12 @@ export function Watermark() {
   const invalidNumber = controls.find(([key, , min, max]) =>
     !draft[key] || !Number.isInteger(+draft[key]) || +draft[key] < min || +draft[key] > max);
   const invalid = !photo ? "" : invalidNumber ? "Use a whole number from " + invalidNumber[2] + " to " + invalidNumber[3] + " for " + invalidNumber[1] + "."
+    : draft.useLogo && !draft.logo ? "Choose a logo for this preset."
+    : !draft.useLogo && font && fonts && !fonts.includes(font) ? "Choose an installed font for this preset."
     : !draft.useLogo && fonts && !font ? "No installed fonts found. Choose a logo instead."
     : !draft.useLogo && !draft.text.trim() ? "Enter watermark text." : "";
-  const request = useMemo(() => photo && !invalid && (draft.useLogo || font)
-    ? { path: photo.path, sourceHash: photo.hash, settings: options(draft, font) } : null, [draft, font, invalid, photo]);
+  const request = useMemo(() => !previewPaused && photo && !invalid && (draft.useLogo || font)
+    ? { path: photo.path, sourceHash: photo.hash, settings: options(draft, font) } : null, [draft, font, invalid, photo, previewPaused]);
   const [preview, setPreview] = useState<{ request: typeof request; data?: string; error?: string }>();
   const current = preview?.request === request ? preview : undefined;
   useEffect(() => {
@@ -95,6 +99,7 @@ export function Watermark() {
   }
 
   function edit(change: Partial<Draft>) {
+    setPreviewPaused(false);
     setDraft({ ...draft, ...change });
     setDirty(true);
     clearOutput();
@@ -105,6 +110,7 @@ export function Watermark() {
     clearOutput();
     const next = await read(path);
     if (token !== revision.current) throw Error("A newer image was selected.");
+    setPreviewPaused(false);
     setQueue([next]);
     setSelected(path);
     setDirty(false);
@@ -181,7 +187,13 @@ export function Watermark() {
     void track(action()).catch(e => { clearOutput(); setError(String(e)); });
   }
 
-  return <ToolPanel title="Watermark Studio" description="Add text or a logo to one or more images. Animated files use the first frame."
+  return <ToolPanel
+    presets={<Presets tool="watermark" disabled={busy || !photo} draft={{ ...draft, font }}
+      apply={o => {
+        edit(o);
+        setPreviewPaused(true);
+      }} />}
+    title="Watermark Studio" description="Add text or a logo to one or more images. Animated files use the first frame."
     busy={busy} error={error || invalid || current?.error}>
     <div className="tool-row">
       <button className="wwk-btn" disabled={busy} onClick={() =>
@@ -230,7 +242,8 @@ export function Watermark() {
         <figure className="tool-section">
           <figcaption>{nameOf(photo.path)} · {photo.width} × {photo.height}</figcaption>
           <div className="thumbnail-preview" style={{ background: "repeating-conic-gradient(var(--surface-3) 0 25%, var(--surface-1) 0 50%) 0 / 16px 16px" }}>
-            {current?.data ? <img alt="Watermark preview" src={"data:image/png;base64," + current.data} />
+            {previewPaused && !invalid ? <button className="wwk-btn" onClick={() => setPreviewPaused(false)}>Preview watermark</button>
+              : current?.data ? <img alt="Watermark preview" src={"data:image/png;base64," + current.data} />
               : <span className="tool-note">{current?.error || invalid ? "Preview unavailable" : "Preparing preview…"}</span>}
           </div>
         </figure>

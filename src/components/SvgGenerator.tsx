@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
@@ -357,6 +358,14 @@ export function SvgGenerator() {
       {/* Controls */}
       <div className="wwk-panel">
         <div className="wwk-panel-scroll" style={{ gap: 16, display: "flex", flexDirection: "column" }}>
+          <Presets tool="svg" disabled={pending} draft={{ mode, radius, strokeWidth, color }}
+            apply={o => {
+              if (o.mode !== mode) clearShape();
+              setMode(o.mode);
+              setRadius(o.radius);
+              setStrokeWidth(o.strokeWidth);
+              setColor(o.color);
+            }} />
           <Section title="Shape">
             <PillSelector options={SHAPE_OPTIONS} value={mode} onChange={m => { setMode(m); clearShape(); }} />
           </Section>

@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { invoke } from "../invoke";
 import { publishDocument, readDocument } from "../documents";
@@ -314,7 +315,14 @@ export function Screenshot() {
     } catch (e) { if (id === version.current) fail(e); }
   }
 
-  return <ToolPanel title="Screenshot Editor" busy={busy} error={error}
+  return <ToolPanel
+    presets={<Presets tool="screenshot" disabled={busy || capturing} draft={{ kind, color, size }}
+      apply={o => {
+        setKind(o.kind);
+        setColor(o.color);
+        setSize(o.size);
+      }} />}
+    title="Screenshot Editor" busy={busy} error={error}
     description="Open an image, paste with Ctrl+V or capture part of a display. Animated files use the first frame.">
     {capturing ? <>
       <div className="tool-row">

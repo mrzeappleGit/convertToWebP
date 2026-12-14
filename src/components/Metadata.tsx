@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { metadataExtensions } from "../workspace/catalog";
@@ -65,7 +66,13 @@ export function Metadata() {
     }
   }
 
-  return <ToolPanel title="Metadata Inspector" busy={busy} error={error}
+  return <ToolPanel
+    presets={<Presets tool="metadata" disabled={busy || !source?.extension || source.orientation <= 1} draft={{ allowReencode: normalize }}
+      apply={o => {
+        reset();
+        setNormalize(o.allowReencode);
+      }} />}
+    title="Metadata Inspector" busy={busy} error={error}
     description="Inspect an image up to 64 MiB, an audio file or a video. Save cleaned JPEG, PNG and WebP copies.">
     <section className="tool-section">
       <div className="tool-row">

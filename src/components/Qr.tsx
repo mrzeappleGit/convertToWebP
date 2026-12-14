@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { SendTo } from "../workspace/SendTo";
@@ -147,7 +148,16 @@ export function Qr() {
   }
 
   return (
-    <ToolPanel title="QR Code Generator" busy={busy || generating} error={validation || error}>
+    <ToolPanel
+      presets={<Presets tool="qr" disabled={busy || generating} draft={draft}
+        apply={o => {
+          revision.current++;
+          setDraft({ ...draft, ...o, generation: draft.generation + 1 });
+          setDirty(true);
+          setSaved(undefined);
+          setError("");
+        }} />}
+      title="QR Code Generator" busy={busy || generating} error={validation || error}>
       <div className="tool-grid">
         <section className="tool-section" aria-label="QR settings">
           <label>Text or URL

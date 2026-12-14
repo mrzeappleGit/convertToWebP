@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { images } from "../workspace/catalog";
@@ -87,7 +88,13 @@ export function Palette() {
   }
 
   return (
-    <ToolPanel title="Color Palette Extractor" busy={busy} error={error}
+    <ToolPanel
+      presets={<Presets tool="palette" disabled={busy} draft={{ count }}
+        apply={o => {
+          setCount(o.count);
+          clearPalette();
+        }} />}
+      title="Color Palette Extractor" busy={busy} error={error}
       description="Extract dominant colors from an image and export them as CSS variables.">
       <section className="tool-section">
         <div className="tool-row">

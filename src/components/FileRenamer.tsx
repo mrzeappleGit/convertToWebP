@@ -1,3 +1,4 @@
+import { Presets } from "../automation/Presets";
 import { useState } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
@@ -73,6 +74,15 @@ export function FileRenamer() {
   return (
     <div className="wwk-single">
       <div style={{ width: "100%", maxWidth: 880 }}>
+        <Presets tool="renamer" disabled={pending} draft={{ prefix, suffix, slug, caseMode }}
+          apply={o => {
+            setPrefix(o.prefix);
+            setSuffix(o.suffix);
+            setSlug(o.slug);
+            setCaseMode(o.caseMode);
+            setPreviewItems([]);
+            setStats({ ready: 0, modified: 0, errors: 0 });
+          }} />
         <Section title="Rename Options">
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <div className="wwk-field">
