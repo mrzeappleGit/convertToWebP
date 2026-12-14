@@ -6,6 +6,7 @@ mod capture;
 mod screenshot;
 mod variants;
 mod watermark;
+mod captions;
 mod exports;
 mod metadata;
 mod media;
@@ -1288,6 +1289,7 @@ pub fn run() {
             variants::variant_layout, variants::render_variant,
             watermark::installed_fonts, watermark::watermark_info, watermark::pick_watermark_images,
             watermark::preview_watermark, watermark::apply_watermark,
+            captions::caption_info, captions::transcribe, captions::preview_captions, captions::write_captions,
             media::media_info, media::preview_frame, media::save_frame,
             media::export_gif, media::gif_preview, media::extract_audio,
             trim::join_ranges,

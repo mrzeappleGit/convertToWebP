@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "watermark" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "watermark" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "captions" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Audio" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -23,6 +23,7 @@ export interface Input {
 export const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
 export const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
 export const audioFiles = ["mp3", "wav", "aac", "m4a", "flac", "ogg"];
+export const captionFiles = [...videos, ...audioFiles, "opus", "wma"];
 export const metadataExtensions = [...images, ...videos, ...audioFiles, "opus", "wma"];
 export const codeExtensions = ["html", "htm", "css", "js", "mjs", "cjs", "sql"];
 export const diffExtensions = ["txt", "md", "markdown", "csv", "json", ...codeExtensions, "ts", "tsx", "jsx", "py", "rs"];
@@ -126,6 +127,13 @@ export const tools: Tool[] = [
     keywords: ["trim", "reorder", "merge", "splice", "timeline"],
     accepts: videos,
     load: () => import("../components/VideoTrimmer").then(m => ({ default: m.VideoTrimmer })),
+  },
+  {
+    id: "captions", name: "Automatic Captions", category: "Video", icon: "CC",
+    purpose: "Transcribe speech and edit subtitles for audio or video.",
+    keywords: ["whisper", "offline", "srt", "vtt", "transcript", "language", "timing"],
+    accepts: captionFiles,
+    load: () => import("../components/Captions").then(m => ({ default: m.Captions })),
   },
   {
     id: "audioconvert", name: "Audio Converter", category: "Audio", icon: "♬",

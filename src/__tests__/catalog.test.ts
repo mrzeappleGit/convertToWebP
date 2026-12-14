@@ -18,6 +18,7 @@ describe("tool catalog", () => {
       ["gif", "Video to GIF", "Video"],
       ["audio", "Audio Extractor", "Video"],
       ["trim", "Video Trimmer", "Video"],
+      ["captions", "Automatic Captions", "Video"],
       ["audioconvert", "Audio Converter", "Audio"],
       ["svg", "Image Mapping", "Design"],
       ["svgopt", "SVG Optimizer", "Design"],
@@ -43,9 +44,9 @@ describe("compatible", () => {
   it.each([
     { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["background", "base64", "compare", "converter", "crop", "favicon", "metadata", "palette", "picker", "renamer", "screenshot", "social", "svg", "watermark"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
-    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "metadata", "renamer", "thumbnail", "trim", "vcompress", "video"] },
-    { extensions: ["MP3", "wav", "aac", "m4a", "flac", "ogg"], ids: ["audioconvert", "metadata", "renamer"] },
-    { extensions: ["opus", "wma"], ids: ["metadata", "renamer"] },
+    { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "captions", "gif", "metadata", "renamer", "thumbnail", "trim", "vcompress", "video"] },
+    { extensions: ["MP3", "wav", "aac", "m4a", "flac", "ogg"], ids: ["audioconvert", "captions", "metadata", "renamer"] },
+    { extensions: ["opus", "wma"], ids: ["captions", "metadata", "renamer"] },
     { extensions: ["PDF"], ids: ["pdf", "pdfkit", "renamer"] },
     { extensions: ["JSON"], ids: ["diff", "json", "renamer"] },
     { extensions: ["html", "htm", "CSS", "js", "mjs", "cjs", "SQL"], ids: ["code", "diff", "renamer"] },
@@ -103,6 +104,7 @@ describe("searchTools", () => {
     expect(searchTools("shrink mp4", [])[0].id).toBe("vcompress");
     expect(searchTools("snapshot mkv", []).map(t => t.id)).toEqual(["thumbnail"]);
     expect(searchTools("split join mov", []).map(t => t.id)).toEqual(["trim"]);
+    expect(searchTools("subtitle srt wav", []).map(t => t.id)).toEqual(["captions"]);
     expect(searchTools("animated loop mov", []).map(t => t.id)).toEqual(["gif"]);
     expect(searchTools("sound mp3", []).map(t => t.id)).toEqual(["audio"]);
     expect(searchTools("batch vorbis m4a", []).map(t => t.id)).toEqual(["audioconvert"]);
@@ -114,7 +116,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audioconvert", "audio", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "social", "svgopt", "thumbnail", "vcompress", "video", "gif", "trim", "watermark"]);
+      .toEqual(["text", "crop", "audioconvert", "audio", "captions", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "social", "svgopt", "thumbnail", "vcompress", "video", "gif", "trim", "watermark"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

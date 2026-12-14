@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(31);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(32);
+  });
+
+  it("opens Automatic Captions from Video without transcribing", async () => {
+    render(<App />);
+    click("Video");
+    click("Automatic Captions");
+    expect(await screen.findByRole("heading", { name: "Automatic Captions" })).toBeVisible();
+    expect(button("Open media")).toBeEnabled();
+    expect(button("Transcribe")).toBeDisabled();
   });
 
   it("opens Watermark Studio from Images without starting an export", async () => {

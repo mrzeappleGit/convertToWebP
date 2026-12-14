@@ -149,6 +149,12 @@ fn verified(root: &Path, m: &Model) -> Result<VerifiedModel, String> {
 }
 
 #[cfg(test)]
+pub(crate) fn test_speech(root: &Path) -> Result<VerifiedModel, String> {
+    whisper_rs::install_logging_hooks();
+    verified(root, &manifest("speech")?)
+}
+
+#[cfg(test)]
 pub(crate) fn test_background(root: &Path) -> Result<VerifiedModel, String> {
     verified(root, &manifest("background")?)
 }

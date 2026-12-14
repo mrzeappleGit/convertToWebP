@@ -29,6 +29,7 @@ const icons = {
   thumbnail: "M3 6h5l2-3h4l2 3h5v14H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   gif: "M4 10V8a4 4 0 0 1 4-4h12m-3-3 3 3-3 3M20 14v2a4 4 0 0 1-4 4H4m3 3-3-3 3-3M10 8l6 4-6 4z",
   trim: "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm0 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM8 8l12 12M8 16 20 4",
+  captions: "M2 5h20v14H2zM10 10H6v4h4m8-4h-4v4h4",
   audio: "M9 18V6l11-3v12M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   audioconvert: "M3 7h17l-4-4M21 17H4l4 4M8 10v3M12 9v6M16 11v3",
   qr: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4m-7 4h3m4-7v1m0 5v1",

@@ -1,0 +1,242 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "../invoke";
+import { captionFiles } from "../workspace/catalog";
+import { useInputLoader } from "../workspace/inputs";
+import { SendTo } from "../workspace/SendTo";
+import { useGuard, usePending, useTool, useToolStatus } from "../workspace/session";
+import { runCreative } from "./creativeJobs";
+import { cueError, timestamp, type CaptionStyle, type Cue } from "./cues";
+import { pickFile, savePath, ToolPanel } from "./ToolPanel";
+
+type Source = { path: string; duration: number; video: boolean; render: boolean };
+type Preview = { url: string; start: number; video: boolean };
+const languages = { en: "English", es: "Spanish", fr: "French", de: "German", it: "Italian", pt: "Portuguese",
+  nl: "Dutch", pl: "Polish", ru: "Russian", uk: "Ukrainian", zh: "Chinese", ja: "Japanese", ko: "Korean",
+  ar: "Arabic", hi: "Hindi", tr: "Turkish", vi: "Vietnamese", id: "Indonesian", sv: "Swedish" };
+const pageSize = 10;
+
+function Playback({ preview, cues, style }: { preview: Preview; cues: Cue[]; style: CaptionStyle }) {
+  const player = useRef<HTMLVideoElement>(null);
+  const active = useTool()?.active;
+  const [time, setTime] = useState(preview.start);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (active === false && player.current && !player.current.paused) player.current.pause();
+  }, [active]);
+  const cue = cues.find(c => c.start <= time && time < c.end);
+  return <figure>
+    <div style={{ position: "relative", background: "black", containerType: "inline-size" }}>
+      <video controls playsInline ref={player} aria-label="Caption playback" src={preview.url}
+        style={{ display: "block", width: "100%", height: preview.video ? "auto" : 120, maxHeight: "42vh" }}
+        onError={() => setError(true)}
+        onTimeUpdate={e => setTime(preview.start + Math.round(e.currentTarget.currentTime * 1000))} />
+      <div aria-label="Current caption" style={{
+        position: "absolute", insetInline: "4%", pointerEvents: "none", textAlign: "center",
+        [style.position === "top" || !preview.video ? "top" : "bottom"]: style.position === "top" || !preview.video ? "6%" : "20%",
+        color: style.color, fontFamily: '"' + style.font + '", sans-serif', whiteSpace: "pre-line",
+        fontSize: "clamp(12px," + style.size / 6.4 + "cqw,32px)", textShadow: "0 1px 3px black, 0 0 3px black",
+      }}>{cue?.text}</div>
+    </div>
+    <figcaption className="tool-note">Source time {timestamp(time)} · Style preview is approximate</figcaption>
+    {error && <p role="alert">This system cannot play the preview. You can still edit and export.</p>}
+  </figure>;
+}
+
+export function Captions() {
+  const [source, setSource] = useState<Source>();
+  const [language, setLanguage] = useState("");
+  const [cues, setCues] = useState<Cue[]>([]);
+  const [page, setPage] = useState(0);
+  const [style, setStyle] = useState<CaptionStyle>({ font: "Arial", size: 24, color: "#ffffff", position: "bottom" });
+  const [fonts, setFonts] = useState<string[]>([]);
+  const [preview, setPreview] = useState<Preview>();
+  const [from, setFrom] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [saved, setSaved] = useState("");
+  const [error, setError] = useState("");
+  const [controller, setController] = useState<AbortController>();
+  const [progress, setProgress] = useState(0);
+  const [busy, track] = usePending();
+  const guard = useGuard();
+  const revision = useRef(0);
+  useToolStatus(busy, dirty);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+
+  function clear() {
+    setSaved("");
+    setError("");
+  }
+
+  async function load(path: string) {
+    const token = ++revision.current;
+    clear();
+    const info = await invoke<Source>("caption_info", { path });
+    const options = info.render ? await invoke<string[]>("installed_fonts").catch(() => []) : [];
+    if (token !== revision.current) throw Error("A newer source was selected.");
+    setFonts(options.filter(name => name !== "Arial" && !name.includes(",")));
+    setSource({ ...info, path, duration: Math.round(info.duration * 1000) });
+    setCues([]);
+    setPage(0);
+    setPreview(undefined);
+    setFrom(0);
+    setDirty(false);
+  }
+
+  const open = useInputLoader(({ path }) => track(load(path)));
+  const invalid = cueError(cues, source?.duration ?? 0);
+  const blocked = !!invalid || busy || !cues.length;
+  const first = page * pageSize;
+
+  function edit(next: Cue[]) {
+    clear();
+    setCues(next);
+    setDirty(true);
+    setPage(Math.min(page, Math.max(0, Math.ceil(next.length / pageSize) - 1)));
+  }
+
+  function changeStyle(change: Partial<CaptionStyle>) {
+    clear();
+    setStyle({ ...style, ...change });
+    if (cues.length) setDirty(true);
+  }
+
+  async function work(operation: "transcribe" | "preview_captions" | "write_captions", start = from, format = "") {
+    if (!source || busy) return;
+    if (operation === "transcribe" && dirty && !await guard("replace", "captions")) return;
+    const token = revision.current;
+    const task = new AbortController();
+    const { path, video } = source;
+    await track((async () => {
+      try {
+        const target = format ? await savePath("captions." + format, format) : null;
+        if (format && !target) return;
+        if (operation !== "preview_captions") clear();
+        setError("");
+        setController(task);
+        setProgress(0);
+        const run = <T,>(args: Record<string, unknown>) => runCreative<T>(operation, args, task.signal, setProgress);
+        if (operation === "transcribe") {
+          const result = await run<Cue[]>({ path, language: language || null });
+          if (token !== revision.current || task.signal.aborted) return;
+          if (!result.length) throw Error("No speech detected.");
+          edit(result);
+          setPage(0);
+        } else if (operation === "preview_captions") {
+          const bytes = await run<ArrayBuffer>({ path, start });
+          if (token !== revision.current || task.signal.aborted) return;
+          const blob = new Blob([bytes], { type: video ? "video/mp4" : "audio/wav" });
+          setPreview({ start, video, url: URL.createObjectURL(blob) });
+          setFrom(start);
+        } else {
+          const output = await run<string>({ source: path, cues, format, target, style: format === "mp4" ? style : null });
+          if (token !== revision.current) return;
+          setSaved(output);
+          setDirty(false);
+        }
+      } catch (e) {
+        if (token === revision.current) {
+          setSaved("");
+          setError(task.signal.aborted ? "Canceled." : String(e));
+        }
+      } finally {
+        setController(undefined);
+      }
+    })());
+  }
+
+  return <ToolPanel title="Automatic Captions" busy={busy} error={error}
+    description="Transcribe locally with Whisper Tiny from Menu → Optional models, or add cues by hand.">
+    <div className="tool-row">
+      <button className="wwk-btn" disabled={busy} onClick={() =>
+        void open(() => pickFile("Open media", "Audio and video", captionFiles), "file", clear)}>Open media</button>
+      <label>Language <select className="wwk-input" disabled={busy} value={language} onChange={e => setLanguage(e.target.value)}>
+        <option value="">Auto-detect</option>
+        {Object.entries(languages).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <button className="wwk-btn primary" disabled={busy || !source} onClick={() => void work("transcribe")}>Transcribe</button>
+      {controller && <>
+        <progress aria-label="Caption progress" value={progress} max={1} />
+        <button className="wwk-btn" onClick={() => controller.abort()}>Cancel</button>
+      </>}
+    </div>
+    {source && <div className="tool-grid">
+      <section className="tool-section">
+        <h2 title={source.path}>{source.path.split(/[\\/]/).pop()} · {timestamp(source.duration)}</h2>
+        <div className="tool-row">
+          <label>Preview from (ms) <input className="wwk-input" type="number" min={0} max={source.duration - 1}
+            value={Number.isFinite(from) ? from : ""} onChange={e => setFrom(e.target.valueAsNumber)} disabled={busy} /></label>
+          <button className="wwk-btn" disabled={busy || !Number.isInteger(from) || from < 0 || from >= source.duration}
+            onClick={() => void work("preview_captions")}>Preview</button>
+          {preview && preview.start + 30000 < source.duration && <button className="wwk-btn" disabled={busy}
+            onClick={() => void work("preview_captions", preview.start + 30000)}>Next 30 s</button>}
+        </div>
+        {preview ? <Playback key={preview.url} preview={preview} cues={cues} style={style} />
+          : <p className="tool-note">Load up to 30 seconds from any point to check timing.</p>}
+        {source.render && <>
+          <h2>MP4 style</h2>
+          <div className="tool-row">
+            <label>Position <select className="wwk-input" value={style.position} disabled={busy}
+              onChange={e => changeStyle({ position: e.target.value === "top" ? "top" : "bottom" })}>
+              <option value="bottom">Bottom</option><option value="top">Top</option>
+            </select></label>
+            <label>Color <input type="color" value={style.color} disabled={busy} onChange={e => changeStyle({ color: e.target.value })} /></label>
+            <label>Size {style.size} <input type="range" min={12} max={48} value={style.size} disabled={busy}
+              onChange={e => changeStyle({ size: Number(e.target.value) })} /></label>
+          </div>
+          <label>Font <select className="wwk-input" style={{ maxWidth: "100%" }} value={style.font} disabled={busy}
+            onChange={e => changeStyle({ font: e.target.value })}>
+            <option>Arial</option>{fonts.map(font => <option key={font}>{font}</option>)}
+          </select></label>
+        </>}
+        {source.video && !source.render && <p className="tool-note">Use SRT or VTT. MP4 needs FFmpeg with libass (ass filter), libx264 and AAC.</p>}
+        <div className="tool-row">
+          {["srt", "vtt", "mp4"].map(format => <button key={format} className="wwk-btn"
+            disabled={blocked || (format === "mp4" && !source.render)}
+            onClick={() => void work("write_captions", 0, format)}>Export {format.toUpperCase()}</button>)}
+        </div>
+        {saved && <SendTo source="captions" paths={[saved]} />}
+      </section>
+      <section className="tool-section">
+        <div className="tool-row">
+          <h2>{cues.length} cues</h2>
+          <button className="wwk-btn" disabled={busy} onClick={() => {
+            const start = Math.min(cues.at(-1)?.end || 0, Math.max(0, source.duration - 1000));
+            edit([...cues, { start, end: Math.min(start + 2000, source.duration), text: "" }]);
+            setPage(Math.floor(cues.length / pageSize));
+          }}>Add cue</button>
+          {cues.length > pageSize && <>
+            <button className="wwk-btn" disabled={busy || !page} onClick={() => setPage(page - 1)}>Previous</button>
+            <button className="wwk-btn" disabled={busy || first + pageSize >= cues.length} onClick={() => setPage(page + 1)}>Next</button>
+          </>}
+        </div>
+        {invalid && <p role="alert">{invalid}</p>}
+        <div style={{ overflowY: "auto", maxHeight: "60vh" }} key={page}>
+          {cues.slice(first, first + pageSize).map((cue, n) => {
+            const i = first + n;
+            const update = (patch: Partial<Cue>) => edit(cues.map((c, index) => index === i ? { ...c, ...patch } : c));
+            return <div key={i} style={{ marginBottom: 14 }}>
+              <div className="tool-row">
+                <strong>{i + 1}</strong>
+                <button className="wwk-btn" disabled={busy || !Number.isInteger(cue.start) || cue.start < 0 || cue.start >= source.duration}
+                  onClick={() => void work("preview_captions", cue.start)}>Preview cue {i + 1}</button>
+                <button className="wwk-btn" disabled={busy} aria-label={"Delete cue " + (i + 1)}
+                  onClick={() => edit(cues.filter((_, index) => index !== i))}>Delete</button>
+              </div>
+              <div className="tool-row">
+                {(["start", "end"] as const).map(field => <label key={field} className="tool-note">
+                  {field === "start" ? "Start " : "End "}{i + 1} (ms)
+                  <input type="number" className="wwk-input" style={{ width: 108, display: "block" }} disabled={busy}
+                    min={0} max={source.duration} value={Number.isFinite(cue[field]) ? cue[field] : ""}
+                    onChange={e => update({ [field]: e.target.valueAsNumber })} />
+                </label>)}
+              </div>
+              <textarea aria-label={"Cue " + (i + 1)} className="wwk-input" disabled={busy}
+                style={{ width: "100%", height: "auto", marginTop: 6 }} value={cue.text} rows={2}
+                onChange={e => update({ text: e.target.value })} />
+            </div>;
+          })}
+        </div>
+      </section>
+    </div>}
+  </ToolPanel>;
+}
