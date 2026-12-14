@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCanvas, ImageData as Pixels } from "@napi-rs/canvas";
 import { Blob } from "node:buffer";
@@ -132,6 +132,35 @@ describe("Screenshot · Screenshot Editor", () => {
     click("Redo");
     await ready();
     expect(screen.queryByText("Send to")).toBeNull();
+  });
+
+  it("removes the unredacted Send to action immediately while redo waits on the worker", async () => {
+    const canvas = await open();
+    click("Redact");
+    drag(canvas, 3, 3, 10, 10);
+    await ready();
+    click("Undo");
+    await ready();
+    click("Save PNG");
+    await screen.findByText("Send to");
+    expect(png("publish_document")(5, 5)).toEqual([51, 170, 119, 255]);
+
+    let finish!: () => void;
+    vi.stubGlobal("Worker", class {
+      onmessage!: (event: { data: ImageData }) => void;
+      postMessage({ source, marks }: { source: ImageData; marks: Mark[] }) {
+        finish = () => this.onmessage({ data: flattenImage(source, marks) });
+      }
+      terminate = vi.fn();
+    });
+    click("Redo");
+    expect(screen.queryByText("Send to")).toBeNull();
+    expect(button("Save PNG")).toBeDisabled();
+    await act(async () => finish());
+    expect(screen.queryByText("Send to")).toBeNull();
+    click("Save PNG");
+    await screen.findByText("Send to");
+    expect(png("publish_document")(5, 5)).toEqual([0, 0, 0, 255]);
   });
 
   it("keeps the prior file on canceled capture, canceled pickers and failed replacement", async () => {

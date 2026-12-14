@@ -264,12 +264,13 @@ export function Screenshot() {
 
   async function revise(index: number, mark?: Mark) {
     if (!shot || busy || index < 0 || (!mark && index > shot.history.length)) return;
+    // A previous save can still contain pixels this revision will redact.
+    clearOutput();
     const id = ++version.current;
     const history = mark ? [...shot.history.slice(0, shot.index), mark] : shot.history;
     try {
       const preview = await track(composite(shot.source, history.slice(0, index)));
       if (id !== version.current) return;
-      clearOutput();
       setShot({ ...shot, preview, history, index });
       setDirty(true);
     } catch (e) { fail(e); }
