@@ -1,0 +1,17 @@
+# Avoid requiring instructions exclusive to the build host at run time.
+[env]
+# cmake-rs otherwise replaces the Visual Studio Release optimization flags
+# with only the CRT flags. Keep the latter in the base C/C++ flags.
+CMAKE_C_FLAGS_RELEASE = "-O2 -DNDEBUG"
+CMAKE_CXX_FLAGS_RELEASE = "-O2 -DNDEBUG"
+GGML_NATIVE = "OFF"
+GGML_AVX = "OFF"
+GGML_AVX2 = "OFF"
+GGML_BMI2 = "OFF"
+GGML_F16C = "OFF"
+GGML_FMA = "OFF"
+GGML_SSE42 = "OFF"
+
+# The portable Windows executable also embeds the C++ runtime for whisper.cpp.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

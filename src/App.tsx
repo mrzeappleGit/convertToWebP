@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useEffectEvent, useLayoutEffect } from "react";
+import { lazy, Suspense, useState, useRef, useEffect, useEffectEvent, useLayoutEffect } from "react";
 import interLicense from "./assets/Inter-OFL.txt?raw";
 import qrLicense from "./assets/QR-MIT.txt?raw";
 import codeLicenses from "./assets/CodeFormatter-licenses.txt?raw";
@@ -24,6 +24,7 @@ import { invoke } from "./invoke";
 import pkg from "../package.json";
 
 const VERSION = pkg.version;
+const ModelManager = lazy(() => import("./components/ModelManager"));
 
 /** The CipherLoom weave mark — three warp threads crossed by the weft. */
 function CipherLoomMark({ size = 16 }: { size?: number }) {
@@ -95,6 +96,7 @@ function Shell() {
   const [themeSub, setThemeSub] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [licOpen, setLicOpen] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(false);
   const [licIdx, setLicIdx] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
   useDismissOnGoTo(() => {
@@ -102,6 +104,7 @@ function Shell() {
     setSearchOpen(false);
     setAboutOpen(false);
     setLicOpen(false);
+    setModelsOpen(false);
   });
 
   // Update state
@@ -268,6 +271,9 @@ function Shell() {
                 </span>
                 {hasUpdate && <span style={{ color: "var(--primary)", fontSize: 11 }}>{updateInfo?.latestVersion}</span>}
               </button>
+              <button className="wwk-menu-item" onClick={() => { setModelsOpen(true); setMenuOpen(false); }}>
+                Optional models
+              </button>
               <button className="wwk-menu-item" onClick={() => { setLicOpen(true); setLicIdx(0); setMenuOpen(false); }}>
                 <span className="item-left">📋 Licenses</span>
               </button>
@@ -293,6 +299,10 @@ function Shell() {
 
       <Workspace onTitle={setActiveLabel} />
       {searchOpen && <ToolSearch open={id => dispatch({ open: id })} onClose={() => setSearchOpen(false)} />}
+
+      {modelsOpen && <Suspense fallback={null}>
+        <ModelManager onClose={() => setModelsOpen(false)} />
+      </Suspense>}
 
       {/* About / Update Dialog */}
       {aboutOpen && (
