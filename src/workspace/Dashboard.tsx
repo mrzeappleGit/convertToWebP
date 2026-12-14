@@ -15,6 +15,7 @@ const icons = {
   Developer: "m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18",
   code: "m7 4-4 4 4 4m10-8 4 4-4 4m-4-10-2 12M4 18h16M4 22h10",
   diff: "M12 3v18M2 12h7m6 0h7m-3.5-3.5v7",
+  compare: "M12 2v20M9 5H3v14h6M15 5h6v14h-6M3 16l4-5 2 2m6 0 2-3 4 6",
   svgopt: "M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M7 12l5-5 5 5-5 5Z",
   metadata: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6M10 10v3m0-6v.1",
   picker: "M14 6l3-3a3 3 0 0 1 4 4l-3 3M12 5l7 7M13 8l-9 9-1 4 4-1 9-9",

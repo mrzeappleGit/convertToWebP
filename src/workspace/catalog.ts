@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -48,6 +48,13 @@ export const tools: Tool[] = [
     keywords: ["ico", "apple touch", "browser", "pwa"],
     accepts: images,
     load: () => import("../components/Favicon").then(m => ({ default: m.Favicon })),
+  },
+  {
+    id: "compare", name: "Image Comparison", category: "Images", icon: "◧",
+    purpose: "Compare images side by side or drag to reveal differences.",
+    keywords: ["before", "after", "original", "export", "zoom", "slider"],
+    accepts: images,
+    load: () => import("../components/ImageCompare").then(m => ({ default: m.ImageCompare })),
   },
   {
     id: "video", name: "Video Converter", category: "Video", icon: "▶",

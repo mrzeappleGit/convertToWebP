@@ -259,6 +259,41 @@ fn validate_raster<'a>(
     Ok((reader, mime, extension))
 }
 
+// Validate the exact snapshot before WebView decodes it. An empty response
+// keeps the original bytes and color profile for browser-supported formats.
+fn comparison_preview(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
+    let (reader, mime, _) = validate_raster(bytes, None)?;
+    let mut decoder = bounded(reader.into_decoder()?)?;
+    if mime != "image/tiff" {
+        return Ok(Vec::new());
+    }
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let mut png = Cursor::new(Vec::new());
+    image.into_rgba8().write_to(&mut png, ImageFormat::Png)?;
+    Ok(png.into_inner())
+}
+
+#[tauri::command]
+pub async fn prepare_comparison(
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected image bytes.".into());
+    };
+    if bytes.len() as u64 > super::exports::DOCUMENT_LIMIT {
+        return Err("Images must be 64 MiB or smaller.".into());
+    }
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        comparison_preview(&bytes).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map(tauri::ipc::Response::new)
+}
+
 fn raster_preview(bytes: &[u8], expected: Option<&str>) -> Result<Raster, Failure> {
     let (reader, mime, extension) = validate_raster(bytes, expected)?;
     let (art, animated) = decode_art(reader, true)?;
@@ -617,6 +652,25 @@ pub async fn export_icons(
 mod tests {
     use super::*;
     use image::{codecs::gif::GifEncoder, Frame};
+
+    #[test]
+    fn comparison_preserves_tiff_pixels_and_checks_raster_headers() {
+        let art = RgbaImage::from_pixel(640, 20, Rgba([1, 2, 3, 128]));
+        let mut tiff = Cursor::new(Vec::new());
+        art.write_to(&mut tiff, ImageFormat::Tiff).unwrap();
+        let png = comparison_preview(tiff.get_ref()).unwrap();
+        assert_eq!(image::load_from_memory(&png).unwrap().into_rgba8(), art);
+        assert!(comparison_preview(&png).unwrap().is_empty());
+        assert!(comparison_preview(b"<svg/>").is_err());
+        let mut large = Cursor::new(Vec::new());
+        RgbaImage::new(16385, 1)
+            .write_to(&mut large, ImageFormat::Tiff)
+            .unwrap();
+        assert!(comparison_preview(large.get_ref())
+            .unwrap_err()
+            .to_string()
+            .contains("16,384"));
+    }
 
     #[test]
     fn oversized_headers_fail_before_decoding_for_every_consumer() {

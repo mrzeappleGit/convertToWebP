@@ -43,7 +43,17 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(23);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(24);
+  });
+
+  it("opens Image Comparison from Images with two empty slots", async () => {
+    render(<App />);
+    click("Images");
+    click("Image Comparison");
+    expect(await screen.findByRole("heading", { name: "Image Comparison" })).toBeVisible();
+    expect(button("Open A")).toBeEnabled();
+    expect(button("Open B")).toBeEnabled();
+    expect(screen.queryByRole("slider")).toBeNull();
   });
 
   it("opens Metadata Inspector from Files & PDFs with no automatic export", async () => {

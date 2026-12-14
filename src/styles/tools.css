@@ -26,6 +26,46 @@
 .tool-panel pre { overflow: auto; font: 12px/1.65 var(--font-mono); user-select: text; }
 .tool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 
+.compare-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto;
+  gap: 12px;
+  align-items: center;
+}
+.compare-inputs .tool-row { flex-wrap: nowrap; }
+.compare-inputs .tool-row > div { min-width: 0; }
+.compare-inputs strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-view {
+  position: relative;
+  overflow: hidden;
+  height: clamp(170px, 48vh, 640px);
+  background: repeating-conic-gradient(var(--surface-3) 0 25%, var(--surface-1) 0 50%) 0 / 16px 16px;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.compare-view:active { cursor: grabbing; }
+.compare-divider {
+  position: absolute;
+  inset-block: 0;
+  width: 24px;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  background: linear-gradient(to right, transparent 11px, white 11px 13px, transparent 13px);
+  filter: drop-shadow(0 0 2px black);
+}
+.compare-divider::before {
+  content: "↔";
+  position: absolute;
+  top: 50%;
+  width: 100%;
+  transform: translateY(-50%);
+  text-align: center;
+  border-radius: 12px;
+  color: black;
+  background: white;
+}
+
 .thumbnail-preview {
   display: grid;
   grid-template-rows: minmax(0, 1fr);

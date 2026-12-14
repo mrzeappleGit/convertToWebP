@@ -7,6 +7,7 @@ describe("tool catalog", () => {
       ["converter", "Image Converter", "Images"],
       ["crop", "Image Crop", "Images"],
       ["favicon", "Favicon Generator", "Images"],
+      ["compare", "Image Comparison", "Images"],
       ["video", "Video Converter", "Video"],
       ["vcompress", "Video Compressor", "Video"],
       ["thumbnail", "Thumbnail Generator", "Video"],
@@ -33,7 +34,7 @@ describe("tool catalog", () => {
 
 describe("compatible", () => {
   it.each([
-    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "converter", "crop", "favicon", "metadata", "palette", "picker", "renamer", "svg"] },
+    { extensions: ["JPG", "jpeg", "png", "gif", "bmp", "tif", "TIFF", "WebP"], ids: ["base64", "compare", "converter", "crop", "favicon", "metadata", "palette", "picker", "renamer", "svg"] },
     { extensions: ["ico", "AVIF"], ids: ["converter", "renamer"] },
     { extensions: ["mp4", "WebM", "avi", "mkv", "mov", "flv", "wmv"], ids: ["audio", "gif", "metadata", "renamer", "thumbnail", "vcompress", "video"] },
     { extensions: ["MP3", "wav", "aac", "m4a", "flac", "ogg", "opus", "wma"], ids: ["metadata", "renamer"] },
@@ -63,7 +64,7 @@ describe("compatible", () => {
 
   it("excludes the sender", () => {
     expect(compatible({ path: "A.PNG", kind: "file", hasImages: false }, "crop").map(t => t.id).sort())
-      .toEqual(["base64", "converter", "favicon", "metadata", "palette", "picker", "renamer", "svg"]);
+      .toEqual(["base64", "compare", "converter", "favicon", "metadata", "palette", "picker", "renamer", "svg"]);
   });
 });
 
@@ -81,6 +82,7 @@ describe("searchTools", () => {
     expect(searchTools("developer pretty print", []).map(t => t.id)).toEqual(["json"]);
     expect(searchTools("minify javascript", []).map(t => t.id)).toEqual(["code"]);
     expect(searchTools("compare markdown", []).map(t => t.id)).toEqual(["diff"]);
+    expect(searchTools("compare webp", []).map(t => t.id)).toEqual(["compare"]);
     expect(searchTools("minify vector", []).map(t => t.id)).toEqual(["svgopt"]);
     expect(searchTools("remove EXIF GPS", []).map(t => t.id)).toEqual(["metadata"]);
     expect(searchTools("developer data URL", []).map(t => t.id)).toEqual(["base64"]);
@@ -97,7 +99,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "converter", "svg", "json", "metadata", "pdf", "qr", "picker", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
+      .toEqual(["text", "crop", "audio", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "qr", "picker", "svgopt", "thumbnail", "vcompress", "video", "gif"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

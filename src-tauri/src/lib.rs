@@ -1282,7 +1282,7 @@ pub fn run() {
             exports::read_document, exports::publish_document,
             metadata::inspect_metadata, metadata::clean_photo,
             assets::encode_raster, assets::decode_raster, assets::save_raster,
-            assets::validate_raster_file,
+            assets::validate_raster_file, assets::prepare_comparison,
             pick_file,
             pick_folder,
             save_file_dialog,
