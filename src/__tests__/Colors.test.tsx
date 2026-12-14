@@ -105,6 +105,7 @@ it("supports centered radial CSS and keyboard stop movement within the editing l
   for (let i = 0; i < 6; i++) fireEvent.click(add);
   expect(add).toBeDisabled();
   expect(screen.getAllByRole("slider")).toHaveLength(8);
+  expect(new Set(screen.getAllByRole("slider").map(handle => handle.getAttribute("aria-valuenow"))).size).toBe(8);
   fireEvent.click(screen.getByRole("button", { name: "Remove stop 3" }));
   expect(add).toBeEnabled();
   fireEvent.change(screen.getByLabelText("Type"), { target: { value: "radial" } });
@@ -113,4 +114,32 @@ it("supports centered radial CSS and keyboard stop movement within the editing l
   expect(handle).toHaveAttribute("aria-valuenow", "10");
   expect(screen.getByLabelText("Stop 1 position (%)")).toHaveValue(10);
   expect(screen.getByLabelText("CSS background")).toHaveTextContent("background: radial-gradient(circle at center, rgb(64 93 230 / 100%) 10%");
+});
+
+it("selects and exposes an earlier handle for pointer dragging when stops coincide", () => {
+  render(<Gradient />);
+  fireEvent.change(screen.getByLabelText("Stop 2 position (%)"), { target: { value: "0" } });
+  const first = screen.getByRole("slider", { name: "Stop 1 position handle" });
+  const second = screen.getByRole("slider", { name: "Stop 2 position handle" });
+  fireEvent.click(screen.getByRole("button", { name: "Select handle for stop 1" }));
+  expect(first).toHaveFocus();
+  expect(first).toHaveAttribute("data-selected", "true");
+  expect(second).toHaveAttribute("data-selected", "false");
+  first.setPointerCapture = vi.fn();
+  first.hasPointerCapture = vi.fn(() => true);
+  vi.spyOn(first.parentElement!, "getBoundingClientRect").mockReturnValue({ left: 100, width: 400 } as DOMRect);
+  fireEvent(first, new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  fireEvent(first, new MouseEvent("pointermove", { bubbles: true, clientX: 220 }));
+  expect(first.setPointerCapture).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText("Stop 1 position (%)")).toHaveValue(30);
+  expect(screen.getByLabelText("Stop 2 position (%)")).toHaveValue(0);
+});
+
+it("shows copy feedback for the untouched default gradient", async () => {
+  clipboard();
+  render(<Gradient />);
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Copy CSS" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("CSS copied.");
+  expect(useToolStatus).toHaveBeenLastCalledWith(false, false);
 });

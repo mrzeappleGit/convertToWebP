@@ -80,8 +80,11 @@
   touch-action: none;
 }
 
-.gradient-handle:focus-visible {
+.gradient-handle[data-selected="true"] {
   z-index: 1;
+}
+
+.gradient-handle:is([data-selected="true"], :focus-visible) {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -99,7 +102,7 @@
 }
 
 .gradient-stop legend { padding-inline: 4px; font-size: 12px; }
-.gradient-stop button { margin-inline-start: auto; }
+.gradient-stop-actions { margin-inline-start: auto; }
 .tool-panel pre.gradient-code { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .contrast-layout {

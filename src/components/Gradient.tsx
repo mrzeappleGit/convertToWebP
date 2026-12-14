@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useToolStatus } from "../workspace/session";
 import { channels, parseHex } from "./colors";
 import { copyText, ToolPanel } from "./ToolPanel";
@@ -45,10 +45,12 @@ function gradientCss(draft: Draft, stops: string) {
 
 export function Gradient() {
   const [state, setState] = useState({ draft: defaults, preview: defaults, revision: 0 });
-  const [copiedRevision, setCopiedRevision] = useState(0);
+  const [copiedRevision, setCopiedRevision] = useState<number>();
+  const [selectedStop, setSelectedStop] = useState<number>();
+  const handles = useRef(new Map<number, HTMLButtonElement>());
   const [copyError, setCopyError] = useState<{ revision: number; message: string }>();
   const [copying, setCopying] = useState(false);
-  useToolStatus(copying, state.revision !== copiedRevision);
+  useToolStatus(copying, state.revision !== (copiedRevision ?? 0));
 
   const { draft, preview } = state;
   const validation = validate(draft);
@@ -70,6 +72,25 @@ export function Gradient() {
   function positionOf(stop: Stop) {
     return validNumber(stop.position, 100) ? Number(stop.position)
       : Number(preview.stops.find(item => item.id === stop.id)?.position ?? 50);
+  }
+
+  function addStop() {
+    update(draft => {
+      const positions = [0, ...draft.stops.map(positionOf), 100].sort((a, b) => a - b);
+      let gap = 0;
+      let position = 50;
+      for (let i = 1; i < positions.length; i++) {
+        const distance = positions[i] - positions[i - 1];
+        if (distance > gap) {
+          gap = distance;
+          position = positions[i - 1] + distance / 2;
+        }
+      }
+      return {
+        ...draft, nextId: draft.nextId + 1,
+        stops: [...draft.stops, { id: draft.nextId, hex: "#7c56cc", position: String(position), opacity: "100" }],
+      };
+    });
   }
 
   function keyboardMove(event: KeyboardEvent<HTMLButtonElement>, stop: Stop) {
@@ -117,11 +138,20 @@ export function Gradient() {
         <div className="gradient-track-fill" style={{ backgroundImage: `linear-gradient(90deg, ${stops})` }} />
         {draft.stops.map((stop, index) => (
           <button key={stop.id} type="button" className="gradient-handle" role="slider"
+            ref={element => {
+              if (element) handles.current.set(stop.id, element);
+              else handles.current.delete(stop.id);
+            }}
+            data-selected={stop.id === selectedStop}
             aria-label={`Stop ${index + 1} position handle`} aria-valuemin={0} aria-valuemax={100}
             aria-valuenow={positionOf(stop)} aria-valuetext={`${positionOf(stop)}%`}
             style={{ left: `${positionOf(stop)}%`, backgroundColor: parseHex(stop.hex) ?? undefined }}
+            onFocus={() => setSelectedStop(stop.id)}
             onPointerDown={event => {
-              if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
+              if (event.button === 0) {
+                setSelectedStop(stop.id);
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }
             }}
             onPointerMove={event => pointerMove(event, stop)}
             onKeyDown={event => keyboardMove(event, stop)} />
@@ -147,10 +177,7 @@ export function Gradient() {
                 }} />
             </label>}
           </div>
-          <button className="wwk-btn" type="button" disabled={draft.stops.length >= 8} onClick={() => update(draft => ({
-            ...draft, nextId: draft.nextId + 1,
-            stops: [...draft.stops, { id: draft.nextId, hex: "#7c56cc", position: "50", opacity: "100" }],
-          }))}>Add stop</button>
+          <button className="wwk-btn" type="button" disabled={draft.stops.length >= 8} onClick={addStop}>Add stop</button>
         </div>
         {draft.stops.map((stop, index) => {
           const label = `Stop ${index + 1}`;
@@ -176,8 +203,12 @@ export function Gradient() {
                   aria-invalid={!validNumber(stop.opacity, 100)} value={stop.opacity}
                   onChange={event => changeStop(stop.id, "opacity", event.target.value)} />
               </label>
-              <button className="wwk-btn" type="button" aria-label={`Remove stop ${index + 1}`} disabled={draft.stops.length <= 2}
-                onClick={() => update(draft => ({ ...draft, stops: draft.stops.filter(item => item.id !== stop.id) }))}>Remove</button>
+              <div className="tool-row gradient-stop-actions">
+                <button className="wwk-btn" type="button" aria-label={`Select handle for stop ${index + 1}`}
+                  onClick={() => handles.current.get(stop.id)?.focus()}>Select handle</button>
+                <button className="wwk-btn" type="button" aria-label={`Remove stop ${index + 1}`} disabled={draft.stops.length <= 2}
+                  onClick={() => update(draft => ({ ...draft, stops: draft.stops.filter(item => item.id !== stop.id) }))}>Remove</button>
+              </div>
             </fieldset>
           );
         })}
@@ -188,7 +219,7 @@ export function Gradient() {
           <button className="wwk-btn" type="button" disabled={!!validation || copying} onClick={copy}>Copy CSS</button>
         </div>
         <pre className="gradient-code" aria-label="CSS background">{css}</pre>
-        {copiedRevision > 0 && copiedRevision === state.revision && !copyError && <p role="status">CSS copied.</p>}
+        {copiedRevision === state.revision && !copyError && !copying && <p role="status">CSS copied.</p>}
       </section>
     </ToolPanel>
   );
