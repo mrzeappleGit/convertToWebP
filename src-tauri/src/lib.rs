@@ -4,6 +4,7 @@ mod library;
 mod background;
 mod models;
 mod jobs;
+mod queue;
 mod capture;
 mod screenshot;
 mod variants;
@@ -192,18 +193,19 @@ struct ConvertResult {
 }
 
 #[tauri::command]
-async fn convert_images(app: tauri::AppHandle, args: ConvertImageArgs) -> Result<ConvertResult, String> {
-    convert_batch(args, |current, total, file| {
-        app.emit("convert-progress", serde_json::json!({
-            "current": current,
-            "total": total,
-            "file": file,
-        })).ok();
-    })
+async fn convert_images(app: tauri::AppHandle, args: ConvertImageArgs, job: String) -> Result<ConvertResult, String> {
+    let task = jobs::Job::start(&app, job)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if !Path::new(&args.source_path).is_file() {
+            return Err("Source changed. Start a fresh run.".into());
+        }
+        convert_batch(args, &task, |_, _, _| {})
+    }).await.map_err(|e| e.to_string())?
 }
 
 fn convert_batch(
     args: ConvertImageArgs,
+    task: &jobs::Job,
     progress: impl Fn(usize, usize, &str),
 ) -> Result<ConvertResult, String> {
     let source = Path::new(&args.source_path);
@@ -224,6 +226,7 @@ fn convert_batch(
         let input_size = fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
         total_input_size += input_size;
 
+        task.check_sources()?;
         let mut img = image::open(file_path)
             .map_err(|e| format!("Failed to open {}: {}", file_path.display(), e))?;
 
@@ -238,17 +241,21 @@ fn convert_batch(
         let ext = map_format_ext(&args.format);
         let out_path = dest.join(format!("{}.{}", out_name, ext));
 
-        if let Some(target) = args.target_size_bytes.filter(|t| *t > 0) {
-            let data = fit_image_to_target(&img, &args.format, target)
-                .map_err(|e| format!("{}: {}", fname, e))?;
-            fs::write(&out_path, &data).map_err(|e| e.to_string())?;
+        task.check()?;
+        task.progress(0.4);
+        let data = if let Some(target) = args.target_size_bytes.filter(|t| *t > 0) {
+            fit_image_to_target(&img, &args.format, target)
+                .map_err(|e| format!("{}: {}", fname, e))?
         } else {
-            save_image(&img, &out_path, &args.format, q)?;
-        }
+            encode_image_to_memory(&img, &args.format, q)?
+        };
 
-        let output_size = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
-        total_output_size += output_size;
-        output_paths.push(out_path.to_string_lossy().into_owned());
+        use std::io::Write;
+        task.check()?;
+        let mut stage = media::stage(&out_path)?;
+        stage.write_all(&data).map_err(|e| e.to_string())?;
+        total_output_size += data.len() as u64;
+        output_paths.push(task.publish(stage, &out_path)?);
     }
 
     Ok(ConvertResult {
@@ -612,8 +619,14 @@ struct VideoConvertArgs {
 }
 
 #[tauri::command]
-async fn convert_video(app: tauri::AppHandle, args: VideoConvertArgs) -> Result<String, String> {
-    let ffmpeg = find_ffmpeg(&app)?;
+async fn convert_video(app: tauri::AppHandle, args: VideoConvertArgs, job: String) -> Result<String, String> {
+    let task = jobs::Job::start(&app, job)?;
+    tauri::async_runtime::spawn_blocking(move || convert_video_file(&find_ffmpeg(&app)?, args, &task))
+        .await.map_err(|e| e.to_string())?
+}
+
+fn convert_video_file(ffmpeg: &Path, args: VideoConvertArgs, task: &jobs::Job) -> Result<String, String> {
+    task.check_sources()?;
     let source = PathBuf::from(&args.source_path);
     let stem = source.file_stem().unwrap_or_default().to_string_lossy();
     let dest_dir = if args.dest_path.is_empty() {
@@ -638,10 +651,11 @@ async fn convert_video(app: tauri::AppHandle, args: VideoConvertArgs) -> Result<
         _ => {}
     }
 
-    cmd_args.extend(["-y".into(), output.to_string_lossy().to_string()]);
+    let stage = media::stage(&output)?;
+    cmd_args.extend(["-f".into(), args.format, "-y".into(), stage.path().to_string_lossy().to_string()]);
 
-    run_ffmpeg_streaming(&app, &ffmpeg, &cmd_args, "ffmpeg-log")?;
-    Ok(output.to_string_lossy().to_string())
+    run_ffmpeg_streaming(ffmpeg, &cmd_args, "ffmpeg-log", task, 0., 1.)?;
+    task.publish(stage, &output)
 }
 
 /// Parse an FFmpeg `HH:MM:SS.xx` timestamp into seconds.
@@ -660,46 +674,38 @@ fn ffmpeg_progress(line: &str, duration_secs: f64) -> Option<f64> {
 
 /// Run FFmpeg, streaming its stderr to the given frontend event channel and
 /// percent-done to `<event>-progress`.
-fn run_ffmpeg_streaming(app: &tauri::AppHandle, ffmpeg: &Path, args: &[String], event: &str) -> Result<(), String> {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    { cmd.creation_flags(0x08000000); } // CREATE_NO_WINDOW
-    let mut child = cmd.spawn()
-        .map_err(|e| format!("Failed to start FFmpeg: {}", e))?;
-
-    if let Some(stderr) = child.stderr.take() {
-        let app_handle = app.clone();
-        let event = event.to_string();
-        let progress_event = format!("{}-progress", event);
-        std::thread::spawn(move || {
+fn run_ffmpeg_streaming(
+    ffmpeg: &Path, args: &[String], event: &str,
+    task: &jobs::Job, offset: f64, span: f64,
+) -> Result<(), String> {
+    task.check_sources()?;
+    let mut cmd = media::ffmpeg_command(ffmpeg);
+    let mut child = cmd.args(args).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
+        .map_err(|e| format!("Failed to start FFmpeg: {e}"))?;
+    let stderr = child.stderr.take().unwrap();
+    let status = std::thread::scope(|scope| {
+        scope.spawn(move || {
             let mut duration_secs = 0.0;
-            // FFmpeg redraws its status line with \r, so split on that too to see it live
-            for chunk in BufReader::new(stderr).split(b'\r').flatten() {
+            for chunk in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
                 for line in String::from_utf8_lossy(&chunk).lines() {
-                    if duration_secs == 0.0 {
-                        if let Some(d) = line.split("Duration:").nth(1).and_then(|r| parse_hms(r.split(',').next()?)) {
-                            duration_secs = d;
-                        }
+                    if task.cancelled() { continue; }
+                    if let Some(d) = line.split("Duration:").nth(1).and_then(|r| parse_hms(r.split(',').next()?)) {
+                        duration_secs = d;
                     }
-                    if line.starts_with("frame=") || line.starts_with("size=") {
-                        if let Some(pct) = ffmpeg_progress(line, duration_secs) {
-                            let _ = app_handle.emit(&progress_event, pct);
-                        }
+                    if let Some(pct) = ffmpeg_progress(line, duration_secs) {
+                        task.progress(offset + span * pct / 100.);
+                        task.emit(&format!("{event}-progress"), pct);
                     } else if !line.is_empty() {
-                        let _ = app_handle.emit(&event, line);
+                        task.emit(event, line);
                     }
                 }
             }
         });
-    }
-
-    let status = child.wait().map_err(|e| format!("FFmpeg error: {}", e))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("FFmpeg exited with code {}", status.code().unwrap_or(-1)))
-    }
+        task.wait_child(&mut child)
+    })?;
+    task.check()?;
+    if !status.success() { return Err(format!("FFmpeg exited with code {}", status.code().unwrap_or(-1))); }
+    Ok(())
 }
 
 // ── Video compression to a target size ───────────────────────────
@@ -800,15 +806,22 @@ fn auto_cap_height(video_kbps: f64) -> u32 {
 }
 
 #[tauri::command]
-async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Result<CompressVideoResult, String> {
-    let ffmpeg = find_ffmpeg(&app)?;
+async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs, job: String) -> Result<CompressVideoResult, String> {
+    let task = jobs::Job::start(&app, job)?;
+    tauri::async_runtime::spawn_blocking(move || compress_video_file(&find_ffmpeg(&app)?, args, &task))
+        .await.map_err(|e| e.to_string())?
+}
+
+fn compress_video_file(ffmpeg: &Path, args: CompressVideoArgs, task: &jobs::Job) -> Result<CompressVideoResult, String> {
+    task.check_sources()?;
     let source = PathBuf::from(&args.source_path);
     if !source.is_file() {
         return Err(format!("Source file not found: {}", args.source_path));
     }
     let input_size = fs::metadata(&source).map(|m| m.len()).unwrap_or(0);
 
-    app.emit("compress-log", "Analyzing source video…").ok();
+    let log = |line: &str| task.emit("compress-log", line);
+    log("Analyzing source video…");
     let probe = probe_video(&ffmpeg, &args.source_path)?;
     if probe.duration_secs <= 0.0 {
         return Err("Could not determine video duration".into());
@@ -867,28 +880,19 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
         PathBuf::from(&args.dest_path)
     };
     fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let mut output = dest_dir.join(format!("{}_compressed.{}", stem, args.format));
-    let mut n = 2u32;
-    while output.exists() {
-        output = dest_dir.join(format!("{}_compressed_{}.{}", stem, n, args.format));
-        n += 1;
-    }
-
-    // Unique per invocation, not just per process — concurrent jobs must not share stats
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COMPRESS_SEQ: AtomicU64 = AtomicU64::new(0);
-    let seq = COMPRESS_SEQ.fetch_add(1, Ordering::Relaxed);
-    let passlog = std::env::temp_dir().join(format!("cipherloom_2pass_{}_{}", std::process::id(), seq));
-    let plog = passlog.to_string_lossy().to_string();
+    let output = dest_dir.join(format!("{}_compressed.{}", stem, args.format));
+    let stage = media::stage(&output)?;
+    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let plog = scratch.path().join("pass").to_string_lossy().into_owned();
     let vb = format!("{}k", video_kbps.round() as u64);
 
-    app.emit("compress-log", format!(
+    log(&format!(
         "Plan: video {} kbps · audio {} kbps · resolution {} · two-pass {}",
         video_kbps.round(), audio_kbps, res_label, vcodec
-    )).ok();
+    ));
 
     // Pass 1 — analysis only, no output file
-    app.emit("compress-log", "── Pass 1/2 ──").ok();
+    log("── Pass 1/2 ──");
     let mut p1: Vec<String> = vec![
         "-y".into(), "-i".into(), args.source_path.clone(),
         "-map".into(), "0:V:0".into(),
@@ -900,14 +904,10 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
         p1.extend(["-row-mt".into(), "1".into(), "-cpu-used".into(), "4".into()]);
     }
     p1.extend(["-an".into(), "-f".into(), "null".into(), "-".into()]);
-    let r1 = run_ffmpeg_streaming(&app, &ffmpeg, &p1, "compress-log");
-    if r1.is_err() {
-        cleanup_passlogs(&plog);
-        r1?;
-    }
+    run_ffmpeg_streaming(ffmpeg, &p1, "compress-log", task, 0., 0.5)?;
 
     // Pass 2 — actual encode
-    app.emit("compress-log", "── Pass 2/2 ──").ok();
+    log("── Pass 2/2 ──");
     let mut p2: Vec<String> = vec![
         "-y".into(), "-i".into(), args.source_path.clone(),
         "-map".into(), "0:V:0".into(),
@@ -938,14 +938,11 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
     } else {
         p2.push("-an".into());
     }
-    p2.push(output.to_string_lossy().to_string());
-    let r2 = run_ffmpeg_streaming(&app, &ffmpeg, &p2, "compress-log");
-    cleanup_passlogs(&plog);
-    r2?;
-
-    let output_size = fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
+    p2.extend(["-f".into(), args.format, stage.path().to_string_lossy().into_owned()]);
+    run_ffmpeg_streaming(ffmpeg, &p2, "compress-log", task, 0.5, 0.5)?;
+    let output_size = stage.as_file().metadata().map_err(|e| e.to_string())?.len();
     Ok(CompressVideoResult {
-        output_path: output.to_string_lossy().to_string(),
+        output_path: task.publish(stage, &output)?,
         input_size_bytes: input_size,
         output_size_bytes: output_size,
         target_size_bytes: args.target_size_bytes,
@@ -954,13 +951,6 @@ async fn compress_video(app: tauri::AppHandle, args: CompressVideoArgs) -> Resul
         resolution: res_label,
         duration_secs: probe.duration_secs,
     })
-}
-
-fn cleanup_passlogs(plog_prefix: &str) {
-    // x264 writes "<prefix>-0.log" (+ ".mbtree"); libvpx writes "<prefix>-0.log"
-    for suffix in ["-0.log", "-0.log.mbtree", "-0.log.temp", "-0.log.mbtree.temp"] {
-        let _ = fs::remove_file(format!("{}{}", plog_prefix, suffix));
-    }
 }
 
 fn find_ffmpeg(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -1284,6 +1274,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            queue::queue_sources, queue::queue_begin, queue::queue_end,
             models::model_status, models::install_model, models::remove_model, jobs::cancel_job,
             background::preview_cutout, background::segment_image, background::export_cutout,
             capture::capture_display, capture::sample_pixel,
@@ -1398,7 +1389,7 @@ mod tests {
             target_size_bytes: None,
         };
         let progress = std::cell::RefCell::new(Vec::new());
-        let result = convert_batch(args, |current, total, file| {
+        let result = convert_batch(args, &jobs::Job::test("convert-test"), |current, total, file| {
             progress.borrow_mut().push((current, total, file.to_owned()));
         }).unwrap();
         let progress = progress.into_inner();

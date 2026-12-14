@@ -1,5 +1,6 @@
 import { Presets } from "../automation/Presets";
 import { useRef, useState } from "react";
+import { captureSources, submit, type JobSpec, type SourceStamp } from "../automation/queue";
 import { publishDocument, readDocument } from "../documents";
 import { inspect, useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
@@ -8,23 +9,44 @@ import { splitPages } from "./pdfSelection";
 import type { PageRef, PdfRequest, PdfResult } from "./pdfEdit.worker";
 import { pickFile, savePath, ToolPanel } from "./ToolPanel";
 
-type Source = { path: string; bytes: Uint8Array };
+type Source = { path: string; bytes: Uint8Array; stamp: SourceStamp };
 type Row = PageRef & { include: boolean };
 type Preview = { url: string; row: Row };
 const limit = 64 * 1024 * 1024;
 const filename = (path: string) => path.split(/[\\/]/).pop()!;
 const size = (bytes: number) => bytes.toLocaleString() + " bytes";
 
-async function edit(request: PdfRequest) {
+async function edit(request: PdfRequest, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  let abort!: () => void;
   const worker = new Worker(new URL("./pdfEdit.worker.ts", import.meta.url), { type: "module" });
   try {
     return await new Promise<PdfResult>((resolve, reject) => {
+      abort = () => reject(Error("Canceled"));
+      signal?.addEventListener("abort", abort, { once: true });
       worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data);
       worker.onerror = event => reject(Error(event.message || "PDF processing failed."));
       worker.postMessage(request);
     });
-  } finally { worker.terminate(); }
+  } finally {
+    signal?.removeEventListener("abort", abort);
+    worker.terminate();
+  }
 }
+
+type PdfOutput = { path: string; size: number };
+const exportPart: JobSpec["execute"] = async ({ signal, job, target }, settings) => {
+  const { inputs, group, downsample } = settings as { inputs: string[]; group: PageRef[]; downsample: boolean };
+  const bytes: Uint8Array[] = [];
+  for (const path of inputs) {
+    signal.throwIfAborted();
+    bytes.push(await readDocument(path, limit, job));
+  }
+  const { outputs: [part] } = await edit({ inputs: bytes, groups: [group], downsample }, signal);
+  signal.throwIfAborted();
+  return { path: await publishDocument(target, part, job), size: part.length };
+};
+const pdfPath = (value: unknown) => (value as PdfOutput).path;
 
 async function renderPage(bytes: Uint8Array, row: Row, downsample: boolean): Promise<Preview> {
   const pdfjs = await import("pdfjs-dist");
@@ -76,13 +98,15 @@ export function PdfToolkit() {
   async function load(path: string, append: boolean) {
     const token = ++revision.current;
     const existing = append ? files : [];
+    const [source] = await captureSources([path]);
+    if ("Err" in source) throw Error(source.Err);
     const bytes = await readDocument(path, limit);
     if (append && inputBytes + bytes.length > 2 * limit) throw Error("Choose up to 128 MiB of PDFs in total.");
     const { count } = await edit({ inputs: [bytes] });
     const pages = Array.from({ length: count }, (_, page) => ({ source: existing.length, page, turns: 0, include: true }));
     const image = await renderPage(bytes, pages[0], append && reduce);
     if (token !== revision.current) throw Error("A newer PDF was selected.");
-    setFiles([...existing, { path, bytes }]);
+    setFiles([...existing, { path, bytes, stamp: source.Ok }]);
     change(append ? [...rows, ...pages] : pages);
     setPreview(image);
     if (!append) {
@@ -137,20 +161,26 @@ export function PdfToolkit() {
     const target = await savePath(groups.length > 1 ? "part.pdf" : "edited.pdf", "pdf");
     if (!target) return;
     setSaved(undefined);
-    const { outputs } = await edit({ inputs: files.map(file => file.bytes), groups, downsample: reduce });
-    const paths: string[] = [];
     const stem = target.replace(/\.pdf$/i, "");
-    try {
-      for (const [i, bytes] of outputs.entries()) {
-        const path = outputs.length === 1 ? stem + ".pdf" : stem + "-" + (i + 1) + ".pdf";
-        paths.push(await publishDocument(path, bytes));
-      }
-    } catch (reason) {
-      if (paths.length) throw Error(String(reason) + " Already saved " + paths.join(", "), { cause: reason });
-      throw reason;
-    }
-    setSaved({ paths, bytes: outputs.reduce((sum, output) => sum + output.length, 0) });
-    setDirty(false);
+    const jobs = groups.map((group, i): JobSpec => {
+      const slots = [...new Set(group.map(row => row.source))];
+      const inputs = slots.map(index => files[index].path);
+      const sources = slots.map(index => files[index].stamp);
+      return {
+        label: "PDF Toolkit", tool: "pdfkit", path: inputs[0], dependencies: inputs.slice(1), sources,
+        target: groups.length === 1 ? stem + ".pdf" : stem + "-" + (i + 1) + ".pdf",
+        branch: groups.length === 1 ? "Export PDF" : "Part " + (i + 1),
+        settings: { inputs, group: group.map(row => ({ ...row, source: slots.indexOf(row.source) })), downsample: reduce },
+        execute: exportPart, output: pdfPath,
+      };
+    });
+    const results = await submit(jobs).done;
+    const completed = results.flatMap(result => result.value ? [result.value as PdfOutput] : []);
+    if (completed.length) setSaved({
+      paths: completed.map(item => item.path), bytes: completed.reduce((n, item) => n + item.size, 0),
+    });
+    if (completed.length < jobs.length) setError(results.find(item => item.error)?.error ?? "Canceled");
+    else setDirty(false);
   }
 
   return <ToolPanel
@@ -171,8 +201,8 @@ export function PdfToolkit() {
       {groups.length > 0 && <span>{groups.length} output{groups.length === 1 ? "" : "s"}</span>}
     </div>
     {saved && <>
-      <p role="status">All inputs {size(inputBytes)} · Output {size(saved.bytes)} ·
-        {difference < 0 ? " Larger by " : " Saved "}{size(Math.abs(difference))}</p>
+      {saved.paths.length === groups.length && <p role="status">All inputs {size(inputBytes)} · Output {size(saved.bytes)} ·
+        {difference < 0 ? " Larger by " : " Saved "}{size(Math.abs(difference))}</p>}
       <SendTo source="pdfkit" paths={saved.paths} />
     </>}
     {files.length > 0 && <fieldset disabled={busy} className="tool-grid" style={{ minWidth: 0, padding: 0, border: 0 }}>

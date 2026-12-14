@@ -1,7 +1,8 @@
+import { cancelAll, getQueue, holdQueue, pauseQueue } from "../automation/queue";
 import { useCallback, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type PropsWithChildren } from "react";
 import { WorkspaceContext, ToolContext } from "./session";
 import { tools, type ToolId } from "./catalog";
-import { checkWork, GuardContext, type Action, type Guard, type Status } from "./guards";
+import { checkWork, needsQueueGuard, GuardContext, type Action, type Guard, type Status } from "./guards";
 import { useWorkspacePrefs } from "./preferences";
 import { changeTab, isAutomation, type WorkId } from "./tabs";
 import { ColorTransfer, createColorTransfer } from "./colorTransfer";
@@ -77,6 +78,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   const [installing, setInstallState] = useState(false);
   const [busyIds, setBusyIds] = useState(new Set<WorkId>());
   const [transferIds, setTransferIds] = useState(new Set<ToolId>());
+  const [queuePrompt, setQueuePrompt] = useState<"prompt" | "canceling">();
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const pending = useRef<{ resolve?: (ok: boolean) => void } | null>(null);
   const overlays = useRef(new Set<() => void>());
@@ -107,6 +109,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
     return true;
   }, [setTransferring]);
   const setInstalling = useCallback((value: boolean) => {
+    holdQueue(value);
     installLock.current = value;
     setInstallState(value);
   }, []);
@@ -129,7 +132,36 @@ export function SessionProvider({ children }: PropsWithChildren) {
       } };
     });
   }, []);
-  const guard = useCallback<Guard>(async (action, id) => attempt(action, id), [attempt]);
+  const guard = useCallback<Guard>(async (action, id) => {
+    if (action !== "quit" && action !== "install") return attempt(action, id);
+    if (installLock.current || pending.current) return false;
+    holdQueue(true);
+    try {
+      if (needsQueueGuard(action)) {
+        const proceed = await new Promise<boolean>(resolve => {
+          pending.current = { resolve };
+          setQueuePrompt("prompt");
+        });
+        if (!proceed) return false;
+      }
+      return await attempt(action, id);
+    } finally {
+      holdQueue(false);
+    }
+  }, [attempt]);
+
+  async function finishQueue(cancel: boolean, resume = false) {
+    if (queuePrompt === "canceling") return;
+    if (cancel) {
+      setQueuePrompt("canceling");
+      await cancelAll();
+      // Give panel finally blocks and their layout effects a paint before the dirty guard.
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    if (resume) pauseQueue(false);
+    setQueuePrompt(undefined);
+    finish(cancel, resume ? "Queue" : undefined);
+  }
 
   function finish(discard: boolean, goTo?: WorkId) {
     setPrompt(null);
@@ -150,13 +182,26 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   return (
     <WorkspaceContext.Provider value={{ tabs, dispatch, prefs, setPrefs, report, closeTab,
-      installing, prompting: !!prompt, isPrompting: () => !!pending.current, onGoTo,
+      installing, prompting: !!prompt || !!queuePrompt, isPrompting: () => !!pending.current, onGoTo,
       canStartEntry, setInstalling, setTransferring, claimTransfer,
       transferring: id => transferIds.has(id),
       busy: id => busyIds.has(id) || transferIds.has(id) }}>
       <GuardContext.Provider value={guard}>
         <ColorTransfer.Provider value={colors}>{children}</ColorTransfer.Provider>
       </GuardContext.Provider>
+      {queuePrompt && <Modal className="ws-guard" role="alertdialog" aria-labelledby="queue-title"
+        onDismiss={() => void finishQueue(false)}>
+        <strong className="wwk-dialog-head" id="queue-title">Queue has pending work</strong>
+        <div className="wwk-dialog-body">
+          {queuePrompt === "canceling" ? "Canceling jobs and cleaning up…" :
+            "Wait for jobs to finish or cancel them before continuing. Completed files will be kept."}
+        </div>
+        {queuePrompt === "prompt" && <div className="wwk-dialog-foot" style={{ flexWrap: "wrap" }}>
+          <button className="wwk-btn primary" onClick={() => void finishQueue(false)}>Stay here</button>
+          {getQueue().paused && <button className="wwk-btn" onClick={() => void finishQueue(false, true)}>Resume queue</button>}
+          <button className="wwk-btn" onClick={() => void finishQueue(true)}>Cancel jobs and continue</button>
+        </div>}
+      </Modal>}
       {prompt && <WorkDialog prompt={prompt} finish={finish} />}
     </WorkspaceContext.Provider>
   );

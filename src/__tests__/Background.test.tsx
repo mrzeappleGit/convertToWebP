@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Background } from "../components/Background";
@@ -31,6 +32,8 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ putImageData: vi.fn() } as unknown as CanvasRenderingContext2D);
   calls.mockImplementation(async (cmd, args) => {
+    if (cmd === "queue_sources") return queueSources(args);
+    if (cmd === "queue_begin" || cmd === "queue_end") return;
     if (cmd === "inspect_input") return { path: args?.path, kind: "file", hasImages: false };
     if (cmd === "pick_file") return selected;
     if (cmd === "preview_cutout") {

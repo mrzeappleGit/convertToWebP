@@ -5,7 +5,8 @@ import { audioFiles } from "../workspace/catalog";
 import { inspect, useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
-import { runCreative } from "./creativeJobs";
+import { manualJob } from "./creativeJobs";
+import { submit } from "../automation/queue";
 import { pickFile, pickFolder, ToolPanel } from "./ToolPanel";
 
 const rates = {
@@ -114,21 +115,15 @@ export function AudioConverter() {
       setResults([...outcomes]);
     }
     try {
-      for (const [index, { path }] of queue.entries()) {
-        if (task.signal.aborted) {
-          setResults([...outcomes, ...queue.slice(index).map(() => ({ message: "Skipped" }))]);
-          return;
-        }
-        const target = prefix + outputName(path, format);
-        update(index, { progress: 0 });
-        try {
-          const saved = await runCreative<string>("convert_audio", { path, settings, target }, task.signal,
-            progress => update(index, { progress }));
-          update(index, { saved });
-        } catch (e) {
-          update(index, { message: task.signal.aborted ? "Canceled" : String(e) });
-        }
-      }
+      const jobs = queue.map(({ path }) => manualJob("convert_audio", {
+        path, settings, target: prefix + outputName(path, format),
+      }));
+      await submit(jobs, {
+        progress: (index, progress) => update(index, { progress }),
+        settle: (index, { value, error, canceled, skipped }) => update(index, canceled
+          ? { message: skipped ? "Skipped" : "Canceled" }
+          : error ? { message: error } : { saved: value as string }),
+      }, task.signal).done;
       if (outcomes.every(row => row.saved)) setDirty(false);
     } finally { setController(undefined); }
   }

@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
@@ -228,7 +229,9 @@ describe("PdfToolkit · PDF Toolkit", () => {
     });
     const bytes = await (await fixture(labels)).save();
     function mock(path: string | null, target: string | null = "out.pdf", fail = "") {
-      vi.mocked(invoke).mockImplementation(async command => {
+      vi.mocked(invoke).mockImplementation(async (command, args) => {
+        if (command === "queue_sources") return queueSources(args);
+        if (command === "queue_begin" || command === "queue_end") return;
         if (command === fail) throw Error("Read failed");
         return ({
           pick_file: path, inspect_input: { path, kind: "file", hasImages: false },
@@ -309,6 +312,11 @@ describe("PdfToolkit · PDF Toolkit", () => {
     click("Export PDF");
     await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "publish_document")).toHaveLength(2));
     const result = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "publish_document");
+    const steps = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "queue_begin").map(([, args]) => args?.job);
+    expect(steps).toHaveLength(2);
+    expect(steps[0]).not.toBe(steps[1]);
+    const writes = result as unknown as [string, Uint8Array, { headers: Record<string, string> }][];
+    expect(writes.map(([, , options]) => options.headers["x-queue-job"])).toEqual(steps);
     const pages = await Promise.all(result.map(([, bytes]) => PDFDocument.load(bytes as unknown as Uint8Array)));
     expect(pages.map(pdf => pdf.getPages().map(page => page.getRotation().angle))).toEqual([[180, 0], [90]]);
   });

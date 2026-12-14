@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { StrictMode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,6 +10,7 @@ import { SessionProvider } from "../workspace/SessionProvider";
 import { useWorkspace } from "../workspace/session";
 import { Workspace } from "../workspace/Workspace";
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => vi.fn() }));
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 vi.mock("../components/VideoCompressor", () => ({
   VideoCompressor: () => { throw Error("Failed to initialize"); },
@@ -55,8 +57,11 @@ beforeEach(() => {
     }
   });
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "queue_sources") return queueSources(args);
+    if (cmd === "queue_begin" || cmd === "queue_end") return;
     if (cmd === "inspect_input") return file(String(args?.path));
     if (cmd === "read_file_base64") return readFile(args?.path);
+    if (cmd === "convert_images") return { filesProcessed: 1, inputSizeBytes: 600, outputSizeBytes: 300, outputPaths: ["new.webp"] };
     if (cmd === "preview_rename") return [{ original: "a", renamed: "a-new", changed: true }];
   });
 });
@@ -244,8 +249,7 @@ it("joins an in-flight blur commit when Run is clicked, without converting the o
   await request("converter", file("old.jpg"));
   let finish!: () => void;
   vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(file("new.jpg")); }))
-    .mockResolvedValueOnce([{ name: "new.jpg", size: 600 }])
-    .mockResolvedValueOnce({ filesProcessed: 1, inputSizeBytes: 600, outputSizeBytes: 300, outputPaths: ["new.webp"] });
+    .mockResolvedValueOnce([{ path: "new.jpg", name: "new.jpg", size: 600 }]);
   const field = screen.getByPlaceholderText(/Drop a folder/);
   type(field, "new.jpg");
   fireEvent.blur(field);

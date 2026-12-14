@@ -1,9 +1,4 @@
-use crate::{
-    exports::{publish, read_bytes},
-    find_ffmpeg,
-    jobs::Job,
-    media, models, parse_hms,
-};
+use crate::{exports::read_bytes, find_ffmpeg, jobs::Job, media, models, parse_hms};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -288,7 +283,7 @@ fn recognize(
         params.set_abort_callback(Some(canceled));
         params.set_abort_callback_user_data(std::sync::Arc::as_ptr(&token).cast_mut().cast());
     }
-    task.check()?;
+    task.check_sources()?;
     let mut child = input(exe, path, 0)
         .args([
             "-map",
@@ -387,13 +382,16 @@ pub(crate) async fn transcribe(
     spawn_blocking(move || {
         task.check()?;
         let model = models::acquire("speech")?;
-        recognize(
+        task.check_sources()?;
+        let cues = recognize(
             &find_ffmpeg(&app)?,
             &path,
             language.as_deref(),
             &task,
             &model,
-        )
+        )?;
+        task.check_sources()?;
+        Ok(cues)
     })
     .await
     .map_err(err)?
@@ -563,7 +561,7 @@ fn write(
     target: &Path,
     task: &Job,
 ) -> Result<String> {
-    task.check()?;
+    task.check_sources()?;
     let video = format == "mp4";
     let info = inspect(exe, source, video, task)?;
     validate(cues, info.ms())?;
@@ -625,7 +623,7 @@ fn write(
             .map_err(err)?;
     }
     task.check()?;
-    let path = publish(output, target)?;
+    let path = task.publish(output, target)?;
     task.progress(1.);
     Ok(path)
 }

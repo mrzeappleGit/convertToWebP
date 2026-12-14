@@ -4,7 +4,7 @@ import { videos } from "../workspace/catalog";
 import { inspect, useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
-import { runCreative } from "./creativeJobs";
+import { queueManual } from "./creativeJobs";
 import { pickFile, savePath, ToolPanel } from "./ToolPanel";
 
 type Source = { duration: number; width: number; height: number; hasAudio: boolean };
@@ -122,7 +122,7 @@ export function VideoTrimmer() {
     setProgress(0);
     try {
       const ranges = clips.map(({ path, start, end }) => ({ path, start, end }));
-      setSaved(await runCreative<string>("join_ranges", { clips: ranges, target }, task.signal, setProgress));
+      setSaved(await queueManual<string>("join_ranges", { clips: ranges, target }, task.signal, setProgress));
       setDirty(false);
     } catch (e) {
       setError(task.signal.aborted ? "Export canceled." : String(e));

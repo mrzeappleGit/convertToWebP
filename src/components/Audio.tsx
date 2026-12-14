@@ -1,6 +1,6 @@
 import { Presets } from "../automation/Presets";
 import { useState } from "react";
-import { invoke } from "../invoke";
+import { queueManual } from "./creativeJobs";
 import { SendTo } from "../workspace/SendTo";
 import { MediaSource, useMediaSource } from "./MediaSource";
 import { savePath, ToolPanel } from "./ToolPanel";
@@ -28,7 +28,7 @@ export function Audio() {
         const target = await savePath(`audio.${format}`, format);
         if (!target) return;
         clearOutput();
-        setSaved(await invoke<string>("extract_audio", { path, format, bitrate, target }));
+        setSaved(await queueManual<string>("extract_audio", { path, format, bitrate, target }));
       } catch (e) {
         setSaved("");
         setError(String(e));

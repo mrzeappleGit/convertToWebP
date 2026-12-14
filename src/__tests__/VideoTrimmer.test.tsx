@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VideoTrimmer } from "../components/VideoTrimmer";
@@ -22,6 +23,8 @@ beforeEach(() => {
   target = "out.mp4";
   join.mockResolvedValue("out (2).mp4");
   calls.mockImplementation(async (command, args) => {
+    if (command === "queue_sources") return queueSources(args);
+    if (command === "queue_begin" || command === "queue_end") return;
     if (command === "pick_file") return path;
     if (command === "inspect_input") return { path: args?.path, kind: "file", hasImages: false };
     if (command === "save_file_dialog") return target;
@@ -63,7 +66,8 @@ describe("VideoTrimmer · Video Trimmer", () => {
     expect(join).not.toHaveBeenCalled();
     click("Export MP4");
     await screen.findByText("Saved: out (2).mp4");
-    expect(join).toHaveBeenCalledWith({ target, job: expect.any(String), clips: [
+    expect(calls).toHaveBeenCalledWith("queue_sources", { paths: ["two.mov", "one.mp4"] });
+    expect(join).toHaveBeenCalledWith({ target, job: expect.stringMatching(/^q-/), clips: [
       { path: "two.mov", start: 0, end: 2000 },
       { path: "one.mp4", start: 525, end: 1525 },
     ] });

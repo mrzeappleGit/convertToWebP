@@ -2,7 +2,7 @@ import { Presets } from "../automation/Presets";
 import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
-import { invoke } from "../invoke";
+import { queueManual } from "./creativeJobs";
 import { usePersistentState } from "../useSettings";
 import { useVideoPaths } from "./useVideoPaths";
 import type { Input } from "../workspace/catalog";
@@ -33,8 +33,13 @@ export function VideoConverter() {
   // Older versions offered AAC for WebM. Repair the saved choice before it can be used.
   if (!audioChoices.includes(ac)) setAc(audioChoices[0]);
 
-  useDesktopEvent<string>("ffmpeg-log", line => setLog(p => [...p, line]));
-  useDesktopEvent<number>("ffmpeg-log-progress", percent => setProgress(Math.round(percent)));
+  const currentJob = useRef("");
+  useDesktopEvent<[string, string]>("ffmpeg-log", ([job, line]) => {
+    if (currentJob.current === job) setLog(p => [...p, line]);
+  });
+  useDesktopEvent<[string, number]>("ffmpeg-log-progress", ([job, percent]) => {
+    if (currentJob.current === job) setProgress(Math.round(percent));
+  });
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
   const onFmtChange = (f: string) => {
@@ -61,14 +66,14 @@ export function VideoConverter() {
     setConverting(true); setProgress(0); setLog(["Starting FFmpeg…"]);
     setOutput("");
     try {
-      const r = await invoke<string>("convert_video", {
+      const r = await queueManual<string>("convert_video", {
         args: { sourcePath: path, destPath: dest, format: fmt, videoCodec: V_MAP[vc], audioCodec: A_MAP[ac], crf, resolution: res },
-      });
+      }, undefined, (_, id) => { currentJob.current = id; });
       setProgress(100);
       setOutput(r);
       setLog(p => [...p, `\n✓ Done: ${r}`]);
-    } catch (e: any) { setLog(p => [...p, `\n✕ Error: ${e}`]); }
-    finally { setConverting(false); }
+    } catch (e) { setLog(p => [...p, `\n✕ Error: ${e}`]); }
+    finally { currentJob.current = ""; setConverting(false); }
   };
 
   return (

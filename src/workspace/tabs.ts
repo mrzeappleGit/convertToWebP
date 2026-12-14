@@ -1,6 +1,6 @@
 import type { Tool, ToolId } from "./catalog";
 
-export const automationPages = ["Brand Kits"] as const;
+export const automationPages = ["Brand Kits", "Queue"] as const;
 export type AutomationPage = typeof automationPages[number];
 export type WorkId = ToolId | AutomationPage;
 export type Page = "Home" | "All tools" | "Favorites" | "Recent" | Tool["category"] | AutomationPage;

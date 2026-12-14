@@ -1,4 +1,4 @@
-use crate::{exports::publish, find_ffmpeg, jobs::Job, media};
+use crate::{find_ffmpeg, jobs::Job, media};
 use serde::Deserialize;
 use std::{collections::HashMap, path::Path};
 
@@ -23,7 +23,7 @@ fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<S
     let mut sources = HashMap::new();
     let mut total = 0;
     for clip in clips {
-        task.check()?;
+        task.check_sources()?;
         if !sources.contains_key(&clip.path) {
             sources.insert(&clip.path, media::inspect(exe, &clip.path)?);
         }
@@ -158,8 +158,8 @@ fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<S
     {
         return Err("Could not verify the joined video. Check the selected ranges.".into());
     }
-    task.check()?;
-    let path = publish(file, target)?;
+    task.check_sources()?;
+    let path = task.publish(file, target)?;
     task.progress(1.);
     Ok(path)
 }

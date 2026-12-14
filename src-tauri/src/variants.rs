@@ -1,4 +1,4 @@
-use crate::{background, exports::publish, jobs::Job};
+use crate::{background, jobs::Job};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{ImageFormat, Rgba, RgbaImage};
 use std::path::Path;
@@ -138,6 +138,7 @@ impl Variant {
         if ImageFormat::from_path(target).ok() != Some(ImageFormat::Png) {
             return Err("Choose a PNG destination.".into());
         }
+        job.check_sources()?;
         let source = background::read(path)?;
         if source_hash.is_some_and(|expected| expected != STANDARD.encode(source.hash)) {
             return Err("The photo changed. Open it again before exporting.".into());
@@ -152,7 +153,7 @@ impl Variant {
             .write_to(file.as_file_mut(), ImageFormat::Png)
             .map_err(|e| e.to_string())?;
         job.check()?;
-        let saved = publish(file, target)?;
+        let saved = job.publish(file, target)?;
         job.progress(1.);
         Ok(saved)
     }

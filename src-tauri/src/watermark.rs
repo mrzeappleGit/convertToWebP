@@ -1,6 +1,6 @@
 use crate::{
     background,
-    exports::{publish, read_bytes, DOCUMENT_LIMIT},
+    exports::{read_bytes, DOCUMENT_LIMIT},
     jobs::Job,
     variants::Variant,
 };
@@ -162,7 +162,7 @@ impl WatermarkOptions {
         source_hash: Option<&str>,
         job: &Job,
     ) -> Result<RgbaImage> {
-        job.check()?;
+        job.check_sources()?;
         if !(1..=100).contains(&self.scale)
             || !(1..=100).contains(&self.opacity)
             || self.margin_x > 8192
@@ -180,7 +180,7 @@ impl WatermarkOptions {
             return Err("The watermark is fully transparent.".into());
         }
         job.progress(0.1);
-        job.check()?;
+        job.check_sources()?;
         let mut output = read_image(path, source_hash)?;
         let (w, h) = output.dimensions();
         // Keep aspect ratio and clamp insets for tiny photos in a mixed batch.
@@ -245,7 +245,7 @@ impl WatermarkOptions {
             .write_to(file.as_file_mut(), ImageFormat::Png)
             .map_err(|e| e.to_string())?;
         job.check()?;
-        let path = publish(file, target)?;
+        let path = job.publish(file, target)?;
         job.progress(1.);
         Ok(path)
     }

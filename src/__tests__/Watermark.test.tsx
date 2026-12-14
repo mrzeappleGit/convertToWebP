@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Watermark } from "../components/Watermark";
@@ -26,6 +27,8 @@ beforeEach(() => {
   preview.mockResolvedValue("preview");
   apply.mockImplementation(async args => args.target);
   calls.mockImplementation(async (command, args) => {
+    if (command === "queue_sources") return queueSources(args);
+    if (command === "queue_begin" || command === "queue_end") return;
     if (command === "pick_file") return pick;
     if (command === "pick_watermark_images") return batch;
     if (command === "pick_folder") return "C:\\Output";

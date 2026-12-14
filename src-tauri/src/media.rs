@@ -1,4 +1,4 @@
-use crate::{exports::publish, find_ffmpeg, probe_video, VideoProbe};
+use crate::{exports::publish, find_ffmpeg, jobs::Job, probe_video, VideoProbe};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use regex::Regex;
 use serde::Serialize;
@@ -305,10 +305,9 @@ pub(crate) fn encode_job(
         io::{BufRead, BufReader, Read},
         process::Stdio,
         thread,
-        time::Duration,
     };
 
-    task.check()?;
+    task.check_sources()?;
     let mut child = cmd
         .args(["-progress", "pipe:1", "-nostats", "-v", "error", "-y"])
         .arg(output.path())
@@ -338,20 +337,7 @@ pub(crate) fn encode_job(
                 }
             }
         });
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => return Ok(status),
-                Ok(None) if !task.cancelled() => thread::sleep(Duration::from_millis(40)),
-                result => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(result
-                        .err()
-                        .map(|e| e.to_string())
-                        .unwrap_or_else(|| "Canceled".into()));
-                }
-            }
-        }
+        task.wait_child(&mut child)
     })?;
     task.check()?;
     if !status.success()
@@ -367,28 +353,45 @@ pub(crate) fn encode_job(
     Ok(())
 }
 
-fn encode(cmd: &mut Command, output: &NamedTempFile) -> Result<(), String> {
-    // Only the private, empty staging file may be overwritten.
-    let result = cmd
-        .arg("-y")
-        .arg(output.path())
-        .output()
-        .map_err(|e| format!("Failed to run FFmpeg: {e}"))?;
-    let size = output
-        .as_file()
-        .metadata()
-        .map_err(|e| e.to_string())?
-        .len();
-    if !result.status.success() || size == 0 {
-        return Err(format!(
-            "Could not encode media. {}",
-            diagnostic(&result.stderr)
-        ));
-    }
-    Ok(())
+fn palette_pass(cmd: &mut Command, task: &Job) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    task.check_sources()?;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut out = child.stdout.take().unwrap();
+    let mut err = child.stderr.take().unwrap();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let status = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = out.read_to_end(&mut stdout);
+        });
+        scope.spawn(|| {
+            let _ = (&mut err).take(8192).read_to_end(&mut stderr);
+            let _ = std::io::copy(&mut err, &mut std::io::sink());
+        });
+        task.wait_child(&mut child)
+    })?;
+    task.check()?;
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
-fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Result<String, String> {
+fn write_gif(
+    exe: &Path,
+    path: &str,
+    options: GifOptions,
+    target: &Path,
+    task: &Job,
+) -> Result<String, String> {
+    task.check_sources()?;
     let (height, frames) = options.dimensions(&inspect(exe, path)?)?;
     let GifOptions {
         start,
@@ -428,8 +431,8 @@ fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Resu
         );
         // Two passes avoid queuing the entire clip while palettegen analyses it.
         // Only a single 16x16 palette crosses stdout.
-        let result = input(seek)
-            .args([
+        let result = palette_pass(
+            input(seek).args([
                 "-map",
                 "0:V:0",
                 "-vf",
@@ -441,9 +444,9 @@ fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Resu
                 "-f",
                 "image2pipe",
                 "pipe:1",
-            ])
-            .output()
-            .map_err(|e| format!("Failed to run FFmpeg: {e}"))?;
+            ]),
+            task,
+        )?;
         if !result.status.success() {
             return Err(format!(
                 "Could not generate GIF palette. {}",
@@ -463,7 +466,7 @@ fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Resu
         back = (back * 2.).max(1.).min(start);
     };
     let file = stage(target)?;
-    encode(
+    encode_job(
         cmd.args(["-protocol_whitelist", "file", "-i"])
             .arg(palette.path())
             .args([
@@ -478,8 +481,10 @@ fn write_gif(exe: &Path, path: &str, options: GifOptions, target: &Path) -> Resu
                 "gif",
             ]),
         &file,
+        task,
+        options.end - start,
     )?;
-    publish(file, target)
+    task.publish(file, target)
 }
 
 fn write_audio(
@@ -488,8 +493,11 @@ fn write_audio(
     format: &str,
     bitrate: u32,
     target: &Path,
+    task: &Job,
 ) -> Result<String, String> {
-    if !inspect(exe, path)?.has_audio {
+    task.check_sources()?;
+    let info = inspect(exe, path)?;
+    if !info.has_audio {
         return Err("This video has no audio track.".into());
     }
     let mut cmd = ffmpeg_command(exe);
@@ -503,8 +511,13 @@ fn write_audio(
         _ => return Err("Choose WAV, FLAC or a supported MP3 bitrate.".into()),
     };
     let file = stage(target)?;
-    encode(cmd.args(["-abort_on", "empty_output", "-f", format]), &file)?;
-    publish(file, target)
+    encode_job(
+        cmd.args(["-abort_on", "empty_output", "-f", format]),
+        &file,
+        task,
+        info.duration,
+    )?;
+    task.publish(file, target)
 }
 
 #[tauri::command]
@@ -518,7 +531,9 @@ pub async fn export_gif(
     fps: u32,
     colors: u32,
     target: String,
+    job: String,
 ) -> Result<String, String> {
+    let task = Job::start(&app, job)?;
     tauri::async_runtime::spawn_blocking(move || {
         write_gif(
             &find_ffmpeg(&app)?,
@@ -531,6 +546,7 @@ pub async fn export_gif(
                 colors,
             },
             Path::new(&target),
+            &task,
         )
     })
     .await
@@ -567,7 +583,9 @@ pub async fn extract_audio(
     format: String,
     bitrate: u32,
     target: String,
+    job: String,
 ) -> Result<String, String> {
+    let task = Job::start(&app, job)?;
     tauri::async_runtime::spawn_blocking(move || {
         write_audio(
             &find_ffmpeg(&app)?,
@@ -575,6 +593,7 @@ pub async fn extract_audio(
             &format,
             bitrate,
             Path::new(&target),
+            &task,
         )
     })
     .await
@@ -678,7 +697,14 @@ mod tests {
                 fps: 12,
                 colors: 256,
             };
-            let file = write_gif(exe, path, options, &dir.path().join("hold.gif")).unwrap();
+            let file = write_gif(
+                exe,
+                path,
+                options,
+                &dir.path().join("hold.gif"),
+                &Job::test("gif-hold"),
+            )
+            .unwrap();
             let bytes = std::fs::read(file).unwrap();
             let gif = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).unwrap();
             gif.into_frames().collect_frames().unwrap()
@@ -738,14 +764,17 @@ mod tests {
         };
         let target = dir.path().join("loop.gif");
         std::fs::write(&target, b"keep").unwrap();
-        let save = |opts| write_gif(exe, path, opts, &target).unwrap();
+        let save = |opts, id| write_gif(exe, path, opts, &target, &Job::test(id)).unwrap();
         let (full, short) = std::thread::scope(|s| {
-            let first = s.spawn(|| save(options));
-            let second = save(GifOptions {
-                start: 1.99,
-                colors: 32,
-                ..options
-            });
+            let first = s.spawn(|| save(options, "gif-full"));
+            let second = save(
+                GifOptions {
+                    start: 1.99,
+                    colors: 32,
+                    ..options
+                },
+                "gif-short",
+            );
             (first.join().unwrap(), second)
         });
         assert_ne!(full, short);
@@ -776,7 +805,8 @@ mod tests {
         }
         for format in ["mp3", "wav", "flac"] {
             let target = dir.path().join(format!("track.{format}"));
-            let audio = write_audio(exe, path, format, 192, &target).unwrap();
+            let audio =
+                write_audio(exe, path, format, 192, &target, &Job::test("audio-extract")).unwrap();
             let decoded = ffmpeg_command(exe)
                 .args([
                     "-v", "error", "-i", &audio, "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1",
@@ -852,11 +882,16 @@ mod tests {
             .success());
         let info = inspect(exe, path).unwrap();
         assert!(!info.has_audio);
-        assert!(
-            write_audio(exe, path, "wav", 192, &dir.path().join("silent.wav"))
-                .unwrap_err()
-                .contains("no audio")
-        );
+        assert!(write_audio(
+            exe,
+            path,
+            "wav",
+            192,
+            &dir.path().join("silent.wav"),
+            &Job::test("audio-silent")
+        )
+        .unwrap_err()
+        .contains("no audio"));
         let preview = capture(exe, path, 1.999, "png", true).unwrap();
         let image = image::load_from_memory(&preview).unwrap();
         assert!(image.height() <= 800 && image.width() * 5 == image.height() * 2);

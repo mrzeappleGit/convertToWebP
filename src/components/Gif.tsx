@@ -1,3 +1,4 @@
+import { queueManual } from "./creativeJobs";
 import { Presets } from "../automation/Presets";
 import { useEffect, useState } from "react";
 import { invoke } from "../invoke";
@@ -48,7 +49,7 @@ export function Gif() {
         const target = await savePath("animation.gif", "gif");
         if (!target) return;
         clearOutput();
-        const file = await invoke<string>("export_gif", { path, start, end, width, fps, colors, target });
+        const file = await queueManual<string>("export_gif", { path, start, end, width, fps, colors, target });
         setSaved(file);
         try {
           const bytes = await invoke<ArrayBuffer>("gif_preview", { path: file });

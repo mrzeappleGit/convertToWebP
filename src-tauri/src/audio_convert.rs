@@ -1,5 +1,4 @@
 use crate::{
-    exports::publish,
     find_ffmpeg,
     jobs::Job,
     media::{encode_job, ffmpeg_command, stage},
@@ -176,10 +175,10 @@ fn write_audio(
     target: &Path,
     task: &Job,
 ) -> Result<String, String> {
-    task.check()?;
+    task.check_sources()?;
     options.validate(&formats(exe)?)?;
     let source = probe(exe, input)?;
-    task.check()?;
+    task.check_sources()?;
     let mut cmd = audio_input(exe, input);
     cmd.args([
         "-xerror",
@@ -209,8 +208,8 @@ fn write_audio(
     if actual.sample_rate != options.sample_rate || actual.layout != layout {
         return Err("Could not verify the exported audio format.".into());
     }
-    task.check()?;
-    let saved = publish(file, target)?;
+    task.check_sources()?;
+    let saved = task.publish(file, target)?;
     task.progress(1.);
     Ok(saved)
 }

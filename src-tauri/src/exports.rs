@@ -29,11 +29,20 @@ pub(super) fn read_bytes(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-pub async fn read_document(path: String, limit: u64) -> Result<tauri::ipc::Response, String> {
-    tauri::async_runtime::spawn_blocking(move || read_bytes(Path::new(&path), limit))
-        .await
-        .map_err(|e| e.to_string())?
-        .map(tauri::ipc::Response::new)
+pub async fn read_document(
+    path: String,
+    limit: u64,
+    job: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(id) = &job {
+            crate::queue::check(id)?;
+        }
+        read_bytes(Path::new(&path), limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(tauri::ipc::Response::new)
 }
 
 #[tauri::command]
@@ -55,9 +64,22 @@ pub async fn publish_document(request: tauri::ipc::Request<'_>) -> Result<String
         return Err("Documents must be 64 MiB or smaller.".into());
     }
     let bytes = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || write_bytes(Path::new(&path), &bytes))
-        .await
-        .map_err(|e| e.to_string())?
+    let job = request
+        .headers()
+        .get("x-queue-job")
+        .map(|v| v.to_str().map(str::to_owned).map_err(|e| e.to_string()))
+        .transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(id) = job else {
+            return write_bytes(Path::new(&path), &bytes);
+        };
+        let target = Path::new(&path);
+        let mut file = crate::media::stage(target)?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        crate::queue::publish(&id, file, target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 pub fn publish(mut file: NamedTempFile, target: &Path) -> Result<String, String> {

@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AudioConverter } from "../components/AudioConverter";
@@ -30,6 +31,8 @@ beforeEach(() => {
   folder = "C:\\Output";
   convert.mockImplementation(async args => args.target);
   calls.mockImplementation(async (command, args) => {
+    if (command === "queue_sources") return queueSources(args);
+    if (command === "queue_begin" || command === "queue_end") return;
     if (command === "audio_formats") return formats;
     if (command === "pick_file") return path;
     if (command === "pick_audio_files") return more;

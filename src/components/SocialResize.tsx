@@ -7,7 +7,8 @@ import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
 import { encodeBytes } from "./base64Text";
 import { channels } from "./colors";
-import { runCreative } from "./creativeJobs";
+import { manualJob } from "./creativeJobs";
+import { submit } from "../automation/queue";
 import { pickFile, pickFolder, ToolPanel } from "./ToolPanel";
 
 type Photo = { path: string; canvas: HTMLCanvasElement; hash: string };
@@ -149,26 +150,25 @@ export function SocialResize() {
       const base = photo.path.split(/[\\/]/).pop()!.replace(/\.[^.]*$/, "");
       const prefix = folder.replace(/[\\/]$/, "") + (folder.includes("\\") ? "\\" : "/") + base + "-";
       const outcomes: Result[] = [];
-      for (const [index, variant] of selected.entries()) {
-        if (controller.signal.aborted || id !== version.current) break;
-        const label = variant.label.trim();
-        setProgress(index / selected.length);
-        try {
-          const path = await runCreative<string>("render_variant", {
-            path: photo.path, sourceHash: photo.hash, ...geometry(variant),
-            padding: [...channels(variant.color), 255], target: prefix + label + ".png",
-          }, controller.signal, value => setProgress((index + value) / selected.length));
-          outcomes.push({ label, path });
-          if (id === version.current && variant.dirty) {
+      const jobs = selected.map(variant => manualJob("render_variant", {
+        path: photo.path, sourceHash: photo.hash, ...geometry(variant),
+        padding: [...channels(variant.color), 255], target: prefix + variant.label.trim() + ".png",
+      }, { branch: variant.label.trim() }));
+      const results = await submit(jobs, {
+        progress: (index, value) => setProgress((index + value) / selected.length),
+        settle(index, { value, error, canceled }) {
+          if (canceled || id !== version.current) return;
+          const variant = selected[index];
+          const label = variant.label.trim();
+          outcomes.push(error ? { label, error } : { label, path: value as string });
+          if (!error && variant.dirty) {
             setVariants(current => current.map(v => v === variant ? { ...v, dirty: false } : v));
           }
-        } catch (e) {
-          outcomes.push({ label, error: String(e) });
-        }
-        if (id === version.current) setResults([...outcomes]);
-      }
+          setResults([...outcomes]);
+        },
+      }, controller.signal).done;
       if (id !== version.current) return;
-      if (controller.signal.aborted && (outcomes.length < selected.length || outcomes.some(r => !r.path))) {
+      if (results.some(r => r.canceled) && (outcomes.length < selected.length || outcomes.some(r => !r.path))) {
         setError("Export canceled. Completed files are kept.");
       }
     } catch (e) {

@@ -6,7 +6,7 @@ import { useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
 import { encodeBytes } from "./base64Text";
-import { runCreative } from "./creativeJobs";
+import { queueManual } from "./creativeJobs";
 import { MaskEditor } from "./MaskEditor";
 import { pickFile, savePath, ToolPanel } from "./ToolPanel";
 
@@ -71,12 +71,12 @@ export function Background() {
       setProgress(0);
       if (target) {
         const mask: Mask = { width, height, hash, alpha: editor.current!.encode() };
-        const result = await runCreative<string>("export_cutout", { path, mask, target }, controller.signal, setProgress);
+        const result = await queueManual<string>("export_cutout", { path, mask, target }, controller.signal, setProgress);
         if (id !== version.current) return;
         setSaved(result);
         setDirty(false);
       } else {
-        const mask = await runCreative<Mask>("segment_image", { path }, controller.signal, setProgress);
+        const mask = await queueManual<Mask>("segment_image", { path }, controller.signal, setProgress);
         if (id !== version.current || controller.signal.aborted) return;
         if (mask.hash !== hash || mask.width !== width || mask.height !== height) {
           throw Error("The photo changed. Open it again before running.");

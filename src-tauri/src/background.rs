@@ -1,5 +1,5 @@
 use crate::{
-    exports::{publish, read_bytes, DOCUMENT_LIMIT},
+    exports::{read_bytes, DOCUMENT_LIMIT},
     jobs::Job,
     models,
 };
@@ -106,7 +106,7 @@ pub(crate) fn read(path: &Path) -> Result<Source> {
 }
 
 fn segment(path: &Path, model: &models::VerifiedModel, job: &Job) -> Result<Mask> {
-    job.check()?;
+    job.check_sources()?;
     let mut source = read(path)?;
     job.progress(0.15);
     job.check()?;
@@ -155,7 +155,7 @@ fn segment(path: &Path, model: &models::VerifiedModel, job: &Job) -> Result<Mask
     job.check()?;
     job.progress(0.91);
     let mask = source.mask(matte);
-    job.check()?;
+    job.check_sources()?;
     job.progress(1.);
     Ok(mask)
 }
@@ -194,7 +194,7 @@ fn export(path: &Path, mask: &Mask, target: &Path, job: &Job) -> Result<String> 
         .write_to(file.as_file_mut(), format)
         .map_err(error)?;
     job.check()?;
-    let saved = publish(file, target)?;
+    let saved = job.publish(file, target)?;
     job.progress(1.);
     Ok(saved)
 }

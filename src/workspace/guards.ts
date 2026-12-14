@@ -1,3 +1,4 @@
+import { getQueue } from "../automation/queue";
 import { createContext, useContext } from "react";
 import type { WorkId } from "./tabs";
 
@@ -6,6 +7,10 @@ export type Guard = (action: Action, id?: WorkId) => Promise<boolean>;
 export const GuardContext = createContext<Guard>(async () => true);
 export function useGuard(): Guard {
   return useContext(GuardContext);
+}
+
+export function needsQueueGuard(action: Action) {
+  return (action === "quit" || action === "install") && getQueue().pending > 0;
 }
 
 export type Status = { busy: boolean; dirty: boolean; replacingDirty?: () => boolean };

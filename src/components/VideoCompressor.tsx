@@ -2,7 +2,7 @@ import { Presets } from "../automation/Presets";
 import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
-import { invoke } from "../invoke";
+import { queueManual } from "./creativeJobs";
 import { usePersistentState } from "../useSettings";
 import { useVideoPaths } from "./useVideoPaths";
 import type { Input } from "../workspace/catalog";
@@ -41,7 +41,10 @@ export function VideoCompressor() {
   const [log, setLog] = useState<string[]>([]);
   const logEnd = useRef<HTMLDivElement>(null);
 
-  useDesktopEvent<string>("compress-log", line => setLog(p => [...p, line]));
+  const currentJob = useRef("");
+  useDesktopEvent<[string, string]>("compress-log", ([job, line]) => {
+    if (currentJob.current === job) setLog(p => [...p, line]);
+  });
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
   const { source, pending, browseVideo, browseDestination } = useVideoPaths(setDest, async input => {
@@ -63,15 +66,15 @@ export function VideoCompressor() {
     setRunning(true); setResult(null); setError("");
     setLog([`Target: ${formatSize(targetBytes)} — quality and resolution are picked automatically`]);
     try {
-      const r = await invoke<CompressResult>("compress_video", {
+      const r = await queueManual<CompressResult>("compress_video", {
         args: { sourcePath: path, destPath: dest, format: fmt, targetSizeBytes: targetBytes },
-      });
+      }, undefined, (_, id) => { currentJob.current = id; });
       setResult(r);
       setLog(p => [...p, `\n✓ Done: ${r.outputPath}`]);
     } catch (e) {
       setError(String(e));
       setLog(p => [...p, `\n✕ Error: ${e}`]);
-    } finally { setRunning(false); }
+    } finally { currentJob.current = ""; setRunning(false); }
   };
 
   return (

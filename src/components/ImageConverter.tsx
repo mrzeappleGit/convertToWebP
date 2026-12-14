@@ -7,7 +7,8 @@ import { usePersistentState } from "../useSettings";
 import { useSourcePath } from "../workspace/inputs";
 import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
-import { useDesktopEvent } from "../workspace/desktop";
+import { submit } from "../automation/queue";
+import { manualJob } from "./creativeJobs";
 import { SendTo } from "../workspace/SendTo";
 
 const ALL_FORMATS = ["WebP", "PNG", "JPEG", "JPEGLI", "AVIF", "TIFF", "BMP", "GIF", "ICO"];
@@ -29,9 +30,10 @@ function formatSize(bytes: number): string {
 }
 
 interface QueueFile {
+  path: string;
   name: string;
   size: number;
-  status: "pending" | "processing" | "done";
+  status: "pending" | "processing" | "done" | "failed" | "canceled";
 }
 
 interface ConvertResult {
@@ -43,9 +45,9 @@ interface ConvertResult {
 }
 
 async function listQueue(sourcePath: string): Promise<QueueFile[]> {
-  const files = await invoke<{ name: string; size: number }[]>("list_source_files", { sourcePath });
+  const files = await invoke<{ path: string; name: string; size: number }[]>("list_source_files", { sourcePath });
   if (!files.length) throw Error("No supported images found.");
-  return files.map(({ name, size }) => ({ name, size, status: "pending" }));
+  return files.map(({ path, name, size }) => ({ path, name, size, status: "pending" }));
 }
 
 export function ImageConverter() {
@@ -67,17 +69,10 @@ export function ImageConverter() {
   const [queueFiles, setQueueFiles] = useState<QueueFile[]>([]);
   const [pending, track] = usePending();
   useToolStatus(pending || running, false);
-  useDesktopEvent<{ current: number; total: number }>("convert-progress", ({ current, total }) => {
-    if (!running) return;
-    setProgress(Math.round(((current - 1) / total) * 100));
-    setQueueFiles(prev => prev.map((f, i) => ({
-      ...f,
-      status: i < current - 1 ? "done" : i === current - 1 ? "processing" : "pending",
-    })));
-  });
-
+  const filesRef = useRef<QueueFile[]>([]);
   const source = useSourcePath(async input => {
     const queue = input ? await listQueue(input.path) : [];
+    filesRef.current = queue;
     selected.current = true;
     setQueueFiles(queue);
     setSourcePath(input?.path ?? "");
@@ -108,7 +103,7 @@ export function ImageConverter() {
     let canceled = false;
     if (restored.current) {
       listQueue(restored.current).then(files => {
-        if (!canceled && !selected.current) setQueueFiles(files);
+        if (!canceled && !selected.current) { filesRef.current = files; setQueueFiles(files); }
       }).catch(() => { /* The saved source may no longer exist. */ });
     }
     return () => { canceled = true; };
@@ -125,14 +120,34 @@ export function ImageConverter() {
     setQueueFiles(prev => prev.map(f => ({ ...f, status: "pending" as const })));
 
     try {
-      const r = await invoke<ConvertResult>(
-        "convert_images", { args: { sourcePath: path, destPath, format: format.toLowerCase(), quality, convert, compress, rename, resize, resizePercent, targetSizeBytes } }
-      );
+      const entries = filesRef.current;
+      const jobs = entries.map(file => manualJob("convert_images", {
+        args: { sourcePath: file.path, destPath, format: format.toLowerCase(), quality, convert, compress, rename,
+          resize, resizePercent, targetSizeBytes },
+      }));
+      const status = (index: number, status: QueueFile["status"]) => setQueueFiles(prev =>
+        prev.map((file, i) => i === index ? { ...file, status } : file));
+      const results = await submit(jobs, {
+        progress(index, value) {
+          setProgress(Math.round((index + value) / entries.length * 100));
+          status(index, "processing");
+        },
+        settle(index, result) {
+          status(index, result.error ? "failed" : result.canceled ? "canceled" : "done");
+        },
+      }).done;
+      const complete = results.flatMap(item => item.value ? [item.value as ConvertResult] : []);
+      if (!complete.length) throw Error(results.find(item => item.error)?.error ?? "Canceled");
+      const r = {
+        filesProcessed: complete.length, outputPaths: complete.flatMap(item => item.outputPaths),
+        inputSizeBytes: complete.reduce((n, item) => n + item.inputSizeBytes, 0),
+        outputSizeBytes: complete.reduce((n, item) => n + item.outputSizeBytes, 0),
+      };
       setProgress(100);
-      setQueueFiles(prev => prev.map(f => ({ ...f, status: "done" as const })));
       const saved = r.inputSizeBytes > 0 ? ((1 - r.outputSizeBytes / r.inputSizeBytes) * 100).toFixed(0) : "0";
       const files = r.filesProcessed === 1 ? "1 file" : `${r.filesProcessed} files`;
-      setResult({ stats: `${files} · saved ${saved}% (${formatSize(r.inputSizeBytes)} input)`, paths: r.outputPaths });
+      const partial = results.length > complete.length ? " · See Queue for unfinished files" : "";
+      setResult({ stats: `${files} · saved ${saved}% (${formatSize(r.inputSizeBytes)} input)${partial}`, paths: r.outputPaths });
     } catch (e) { setResult({ error: String(e) }); }
     finally { setRunning(false); }
   };
@@ -266,6 +281,7 @@ export function ImageConverter() {
                               f.status === "processing" ? "#e8a32e" : "var(--text-dim)",
                 }} />
                 <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</span>
+                {(f.status === "failed" || f.status === "canceled") && <span>{f.status}</span>}
                 <span className="mono dim tnum" style={{ fontSize: 10, flexShrink: 0 }}>{formatSize(f.size)}</span>
               </div>
             )) : "Select a source to populate the queue"}

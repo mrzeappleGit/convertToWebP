@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SocialResize } from "../components/SocialResize";
@@ -29,6 +30,8 @@ beforeEach(() => {
   } as unknown as CanvasRenderingContext2D);
   renderOne.mockImplementation(async ({target}) => target.replace(".png", " (2).png"));
   calls.mockImplementation(async (command, args) => {
+    if (command === "queue_sources") return queueSources(args);
+    if (command === "queue_begin" || command === "queue_end") return;
     if (command === "inspect_input") return { path: args?.path, kind: "file", hasImages: false };
     if (command === "pick_file") return path;
     if (command === "pick_folder") return folder;

@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Captions } from "../components/Captions";
@@ -23,6 +24,8 @@ beforeEach(() => {
   path = "one.mp4";
   speech.mockResolvedValue([{ start: 1250, end: 2000, text: "Héllo" }, { start: 32250, end: 34000, text: "Next" }]);
   calls.mockImplementation(async (command, args) => {
+    if (command === "queue_sources") return queueSources(args);
+    if (command === "queue_begin" || command === "queue_end") return;
     if (command === "pick_file") return path;
     if (command === "inspect_input") return { path: args?.path, kind: "file", hasImages: false };
     if (command === "caption_info") {

@@ -19,9 +19,12 @@ fn jobs() -> &'static Mutex<HashMap<String, Arc<Cancellation>>> {
     JOBS.get_or_init(Default::default)
 }
 
+type EventSink = Box<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
 /// Register before spawning work. Keep this guard in the worker until cleanup finishes.
 pub(crate) struct Job {
     id: String,
+    events: Option<EventSink>,
     emit: Option<Box<dyn Fn(f64) + Send + Sync>>,
     cancel: Arc<Cancellation>,
 }
@@ -29,13 +32,17 @@ pub(crate) struct Job {
 impl Job {
     pub fn start(app: &AppHandle, id: String) -> Result<Self, String> {
         let event = format!("creative-progress-{id}");
-        let app = app.clone();
-        let task = Self::register(
+        let progress_app = app.clone();
+        let mut task = Self::register(
             Some(Box::new(move |value| {
-                let _ = app.emit(&event, value);
+                let _ = progress_app.emit(&event, value);
             })),
             id,
         )?;
+        let app = app.clone();
+        task.events = Some(Box::new(move |event, payload| {
+            let _ = app.emit(event, payload);
+        }));
         task.progress(0.);
         Ok(task)
     }
@@ -58,7 +65,63 @@ impl Job {
         }
         let cancel = Arc::new(Cancellation::default());
         active.insert(id.clone(), cancel.clone());
-        Ok(Self { id, emit, cancel })
+        Ok(Self {
+            id,
+            events: None,
+            emit,
+            cancel,
+        })
+    }
+
+    /// Verify every input, including joined clips and logo dependencies.
+    pub(crate) fn check_sources(&self) -> Result<(), String> {
+        self.check()?;
+        if self.id.starts_with("q-") {
+            crate::queue::check(&self.id)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn publish(
+        &self,
+        file: tempfile::NamedTempFile,
+        target: &std::path::Path,
+    ) -> Result<String, String> {
+        self.check()?;
+        if self.id.starts_with("q-") {
+            crate::queue::publish(&self.id, file, target)
+        } else {
+            crate::exports::publish(file, target)
+        }
+    }
+
+    pub fn emit(&self, event: &str, value: impl serde::Serialize) {
+        if let Some(send) = &self.events {
+            send(event, serde_json::json!([self.id, value]));
+        }
+    }
+
+    /// Drain stdout/stderr on worker threads while polling only this job's child.
+    pub fn wait_child(
+        &self,
+        child: &mut std::process::Child,
+    ) -> Result<std::process::ExitStatus, String> {
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status),
+                Ok(None) if !self.cancelled() => {
+                    std::thread::sleep(std::time::Duration::from_millis(40))
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(result
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_else(|| "Canceled".into()));
+                }
+            }
+        }
     }
 
     pub fn token(&self) -> Arc<AtomicBool> {
@@ -98,6 +161,7 @@ impl Drop for Job {
 
 #[tauri::command]
 pub(crate) fn cancel_job(job: String) -> Result<(), String> {
+    crate::queue::cancel(&job);
     if let Some(cancel) = jobs().lock().unwrap().get(&job) {
         cancel.flag.store(true, Ordering::Release);
         cancel.wake.notify_one();

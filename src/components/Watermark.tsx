@@ -1,6 +1,6 @@
 import { Presets } from "../automation/Presets";
 import { BrandChoice } from "../automation/BrandKits";
-import { checkBrand, type BrandSnapshot } from "../automation/brand";
+import type { BrandSnapshot } from "../automation/brand";
 import { useEffect, useMemo, useRef, useState } from "react";
 import licenses from "../assets/Watermark-licenses.txt?raw";
 import { invoke } from "../invoke";
@@ -9,7 +9,8 @@ import { inspect, useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
 import { channels } from "./colors";
-import { runCreative } from "./creativeJobs";
+import { runCreative, manualJob } from "./creativeJobs";
+import { submit } from "../automation/queue";
 import { pickFile, pickFolder, ToolPanel } from "./ToolPanel";
 
 const anchors = {
@@ -174,21 +175,18 @@ export function Watermark() {
       setResults([...outcomes]);
     }
     try {
-      for (const [index, { path, hash }] of queue.entries()) {
-        if (task.signal.aborted) {
-          setResults([...outcomes, ...queue.slice(index).map(() => ({ message: "Skipped" }))]);
-          return;
-        }
-        update(index, { progress: 0 });
-        try {
-          if (brand && (!draft.useLogo || brand.logo)) await checkBrand(brand);
-          task.signal.throwIfAborted();
-          const saved = await runCreative<string>("apply_watermark", {
-            path, sourceHash: hash, settings: request.settings, target: targets[index],
-          }, task.signal, progress => update(index, { progress }));
-          update(index, { saved });
-        } catch (e) { update(index, { message: task.signal.aborted ? "Canceled" : String(e) }); }
-      }
+      const jobs = queue.map(({ path, hash }, index) => manualJob("apply_watermark", {
+        path, sourceHash: hash, settings: request.settings, target: targets[index],
+      }, {
+        brand: brand && (!draft.useLogo || brand.logo) ? brand : undefined,
+        dependencies: draft.useLogo && draft.logo ? [draft.logo.path] : [],
+      }));
+      await submit(jobs, {
+        progress: (index, progress) => update(index, { progress }),
+        settle: (index, { value, error, canceled, skipped }) => update(index, canceled
+          ? { message: skipped ? "Skipped" : "Canceled" }
+          : error ? { message: error } : { saved: value as string }),
+      }, task.signal).done;
       if (outcomes.every(row => row.saved)) setDirty(false);
     } finally { setController(undefined); }
   }

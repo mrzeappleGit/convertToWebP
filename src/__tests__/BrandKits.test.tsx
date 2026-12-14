@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkBrand, listKits, resolveKit } from "../automation/brand";
@@ -30,6 +31,8 @@ beforeEach(() => {
   missing = "";
   selected = logo.path;
   calls.mockImplementation(async (cmd, args) => {
+    if (cmd === "queue_sources") return queueSources(args);
+    if (cmd === "queue_begin" || cmd === "queue_end") return;
     if (cmd === "list_records") return [stored];
     if (cmd === "load_record") return stored;
     if (cmd === "save_record") stored = args as typeof record;

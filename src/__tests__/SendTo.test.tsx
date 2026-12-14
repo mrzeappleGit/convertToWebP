@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "../invoke";
@@ -9,6 +10,7 @@ import { SessionProvider } from "../workspace/SessionProvider";
 import { Workspace } from "../workspace/Workspace";
 import { SendTo } from "../workspace/SendTo";
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => vi.fn() }));
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
@@ -43,14 +45,16 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,YWJj");
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "queue_sources") return queueSources(args);
+    if (cmd === "queue_begin" || cmd === "queue_end") return;
     switch (cmd) {
       case "inspect_input": return { path: args?.path, kind: "file", hasImages: false };
       case "read_file_base64": return "YWJj";
       case "list_source_files": return args?.sourcePath === "C:/in"
-        ? [{ name: "A.jpg", size: 600 }, { name: "B.jpg", size: 400 }]
+        ? [{ path: "C:/in/A.jpg", name: "A.jpg", size: 600 }, { path: "C:/in/B.jpg", name: "B.jpg", size: 400 }]
         : [{ name: "crop.png", size: 300 }];
-      case "convert_images": return { filesProcessed: 2, totalFiles: 2, inputSizeBytes: 1000, outputSizeBytes: 250,
-        outputPaths: ["C:\\out\\new-name.webp", "C:/out/new-name-2.webp"] };
+      case "convert_images": return { filesProcessed: 1, totalFiles: 1, inputSizeBytes: 500, outputSizeBytes: 125,
+        outputPaths: [(args?.args as { sourcePath: string }).sourcePath.endsWith("A.jpg") ? "C:\\out\\new-name.webp" : "C:/out/new-name-2.webp"] };
       case "save_base64_image": return "Error reports\\crop.png";
       case "save_pdf_page_image": return "C:/out/page.webp";
       case "convert_video": return "C:/out/encoded.mp4";
@@ -96,6 +100,9 @@ it.each(jobs)("$name offers only the selected saved path, excludes itself and su
   await act(async () => { click(job.run); });
   expect(send()).toBeVisible();
   if (job.id === "converter") {
+    const conversions = vi.mocked(invoke).mock.calls.filter(([name]) => name === "convert_images");
+    expect(conversions.map(([, request]) => (request?.args as { sourcePath: string }).sourcePath))
+      .toEqual(["C:/in/A.jpg", "C:/in/B.jpg"]);
     expect(screen.getByText(/2 files · saved 75%/)).toBeVisible();
     const picker = screen.getByRole("combobox", { name: /output/i });
     expect(picker).toHaveDisplayValue("new-name.webp");

@@ -1,3 +1,4 @@
+import { queueSources } from "./queueFixture";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Thumbnail } from "../components/Thumbnail";
@@ -8,6 +9,7 @@ import { SessionProvider } from "../workspace/SessionProvider";
 import { ToolContext } from "../workspace/session";
 import { invoke } from "../invoke";
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => vi.fn() }));
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 afterEach(() => vi.resetAllMocks());
 
@@ -17,7 +19,9 @@ const path = "portrait.mp4";
 
 async function openExport(id: "gif" | "audio", hasAudio = true, duration = 2, width = 270) {
   const targets = ["out." + (id === "gif" ? "gif" : "mp3"), null, "next.wav"];
-  vi.mocked(invoke).mockImplementation(async (cmd) => {
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "queue_sources") return queueSources(args);
+    if (cmd === "queue_begin" || cmd === "queue_end") return;
     if (cmd === "pick_file") return path;
     if (cmd === "inspect_input") return { path, kind: "file", hasImages: false };
     if (cmd === "media_info") return { width, height: 480, duration, hasAudio };
@@ -44,7 +48,7 @@ it("defaults to the whole short clip and previews only the actual GIF, preservin
     expect(screen.getByText(/270 × 480 px · 2.00 s/, { selector: "p" })).toBeVisible();
     fireEvent.click(button("Save GIF"));
     expect(await screen.findByRole("img")).toHaveAttribute("src", "blob:test");
-    expect(invoke).toHaveBeenCalledWith("export_gif", {path, start: 0, end: 2, width: 270, fps: 12, colors: 256, target: "out.gif"});
+    expect(invoke).toHaveBeenCalledWith("export_gif", {job: expect.stringMatching(/^q-/), path, start: 0, end: 2, width: 270, fps: 12, colors: 256, target: "out.gif"});
     expect(invoke).toHaveBeenCalledWith("gif_preview", {path:"out (2).gif"});
     expect(screen.getByText("Saved: out (2).gif")).toBeVisible();
     expect(screen.getByText(/123 bytes/)).toBeVisible();
@@ -79,7 +83,7 @@ it("extracts MP3 at 192 kbps and hides bitrate for lossless formats", async () =
   await openExport("audio");
   fireEvent.click(button("Extract audio"));
   await screen.findByText("Saved: out (2).mp3");
-  expect(invoke).toHaveBeenCalledWith("extract_audio", {path,format:"mp3",bitrate:192,target:"out.mp3"});
+  expect(invoke).toHaveBeenCalledWith("extract_audio", {job:expect.stringMatching(/^q-/),path,format:"mp3",bitrate:192,target:"out.mp3"});
   fireEvent.change(screen.getByLabelText("Bitrate"), {target:{value:"320"}});
   expect(screen.queryByText("Send to")).toBeNull();
   for (const value of ["wav","flac"]) {

@@ -1,8 +1,10 @@
+import { queueSources } from "./queueFixture";
 import { describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent } from "@testing-library/react";
 import { ImageConverter } from "../components/ImageConverter";
 import { invoke } from "../invoke";
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => vi.fn() }));
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 
 describe("ImageConverter", () => {
@@ -95,10 +97,12 @@ describe("ImageConverter", () => {
     vi.mocked(invoke)
       .mockResolvedValueOnce({ path: "/photo.png", kind: "file", hasImages: false })
       .mockResolvedValueOnce([{ path: "/photo.png", name: "photo.png", size: 4096 }])
+      .mockImplementationOnce(async (_, args) => queueSources(args))
+      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({
         filesProcessed: 1, totalFiles: 1, inputSizeBytes: 4096, outputSizeBytes: 1024,
         outputPaths: ["/out/photo.webp"],
-      });
+      }).mockResolvedValueOnce(undefined);
     render(<ImageConverter />);
     fireEvent.change(screen.getByPlaceholderText(/Drop a folder/), { target: { value: "/photo.png" } });
     fireEvent.change(screen.getByPlaceholderText("Output folder"), { target: { value: "/out" } });

@@ -1,6 +1,6 @@
 import { Presets } from "../automation/Presets";
 import { BrandChoice } from "../automation/BrandKits";
-import { checkBrand, type BrandFont, type BrandSnapshot } from "../automation/brand";
+import type { BrandFont, BrandSnapshot } from "../automation/brand";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "../invoke";
@@ -8,7 +8,7 @@ import { captionFiles } from "../workspace/catalog";
 import { useInputLoader } from "../workspace/inputs";
 import { SendTo } from "../workspace/SendTo";
 import { useGuard, usePending, useTool, useToolStatus } from "../workspace/session";
-import { runCreative } from "./creativeJobs";
+import { queueManual, runCreative } from "./creativeJobs";
 import { cueError, timestamp, type CaptionStyle, type Cue } from "./cues";
 import { pickFile, savePath, ToolPanel } from "./ToolPanel";
 
@@ -142,23 +142,22 @@ export function Captions() {
         setError("");
         setController(task);
         setProgress(0);
-        const run = <T,>(args: Record<string, unknown>) => runCreative<T>(operation, args, task.signal, setProgress);
         if (operation === "transcribe") {
-          const result = await run<Cue[]>({ path, language: language || null });
+          const result = await queueManual<Cue[]>(operation, { path, language: language || null }, task.signal, setProgress);
           if (task.signal.aborted) return;
           if (!result.length) throw Error("No speech detected.");
           edit(result);
           setPage(0);
         } else if (operation === "preview_captions") {
-          const bytes = await run<ArrayBuffer>({ path, start });
+          const bytes = await runCreative<ArrayBuffer>(operation, { path, start }, task.signal, setProgress);
           if (task.signal.aborted) return;
           const blob = new Blob([bytes], { type: video ? "video/mp4" : "audio/wav" });
           setPreview({ start, video, url: URL.createObjectURL(blob) });
           setFrom(start);
         } else {
-          if (format === "mp4" && brand) await checkBrand(brand);
-          task.signal.throwIfAborted();
-          const output = await run<string>({ source: path, cues, format, target, style: format === "mp4" ? style : null });
+          const output = await queueManual<string>(operation,
+            { source: path, cues, format, target, style: format === "mp4" ? style : null },
+            task.signal, setProgress, { brand: format === "mp4" ? brand : undefined });
           setSaved(output);
           setCuesDirty(false);
           if (format === "mp4") setStyleDirty(false);
