@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
-export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type Category = "Images" | "Video" | "Audio" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
   id: ToolId;
@@ -22,7 +22,8 @@ export interface Input {
 
 export const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
 export const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
-export const metadataExtensions = [...images, ...videos, "mp3", "wav", "aac", "m4a", "flac", "ogg", "opus", "wma"];
+export const audioFiles = ["mp3", "wav", "aac", "m4a", "flac", "ogg"];
+export const metadataExtensions = [...images, ...videos, ...audioFiles, "opus", "wma"];
 export const codeExtensions = ["html", "htm", "css", "js", "mjs", "cjs", "sql"];
 export const diffExtensions = ["txt", "md", "markdown", "csv", "json", ...codeExtensions, "ts", "tsx", "jsx", "py", "rs"];
 const imageFolder = "image folder";
@@ -118,6 +119,13 @@ export const tools: Tool[] = [
     keywords: ["trim", "reorder", "merge", "splice", "timeline"],
     accepts: videos,
     load: () => import("../components/VideoTrimmer").then(m => ({ default: m.VideoTrimmer })),
+  },
+  {
+    id: "audioconvert", name: "Audio Converter", category: "Audio", icon: "♬",
+    purpose: "Convert a batch of audio files and choose sample rate, channels and bitrate.",
+    keywords: ["music", "vorbis", "encode", "mono", "stereo", "resample"],
+    accepts: audioFiles,
+    load: () => import("../components/AudioConverter").then(m => ({ default: m.AudioConverter })),
   },
   {
     id: "svg", name: "Image Mapping", category: "Design", icon: "◎",

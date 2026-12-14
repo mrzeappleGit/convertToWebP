@@ -9,6 +9,7 @@ mod exports;
 mod metadata;
 mod media;
 mod trim;
+mod audio_convert;
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::process::{Command, Stdio};
@@ -1287,6 +1288,8 @@ pub fn run() {
             media::media_info, media::preview_frame, media::save_frame,
             media::export_gif, media::gif_preview, media::extract_audio,
             trim::join_ranges,
+            audio_convert::audio_formats, audio_convert::audio_info,
+            audio_convert::pick_audio_files, audio_convert::convert_audio,
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
             exports::read_json,
             exports::read_utf8,

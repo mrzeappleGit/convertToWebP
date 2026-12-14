@@ -43,7 +43,19 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(29);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(30);
+  });
+
+  it("opens Audio Converter from Audio with an empty queue and leaves Audio Extractor in Video", async () => {
+    render(<App />);
+    click("Video");
+    expect(button("Audio Extractor")).toBeVisible();
+    click("Audio");
+    expect(screen.queryByText("Audio Extractor")).toBeNull();
+    click("Audio Converter");
+    expect(await screen.findByRole("heading", { name: "Audio Converter" })).toBeVisible();
+    expect(button("Open audio")).toBeEnabled();
+    expect(button("Run")).toBeDisabled();
   });
 
   it("opens Video Trimmer from Video without exporting", async () => {
