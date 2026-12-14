@@ -1,5 +1,5 @@
 use std::{
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Read, Write},
     path::Path,
 };
 use tempfile::NamedTempFile;
@@ -43,6 +43,30 @@ pub async fn save_text(path: String, content: String) -> Result<String, String> 
 }
 
 #[tauri::command]
+pub async fn read_utf8(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_code_text(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn read_code_text(path: &Path) -> Result<String, String> {
+    const LIMIT: u64 = 1024 * 1024;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Choose a code file up to 1 MiB.".into());
+    }
+    let mut text = String::from_utf8(bytes).map_err(|_| "Choose a UTF-8 text file.")?;
+    if text.starts_with('\u{feff}') {
+        text.replace_range(..'\u{feff}'.len_utf8(), "");
+    }
+    Ok(text)
+}
+
+#[tauri::command]
 pub async fn read_json(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || read_json_text(Path::new(&path)))
         .await
@@ -60,6 +84,22 @@ fn read_json_text(path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_drafts_strip_one_bom_and_reject_invalid_or_oversize_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input.js");
+        let source = "const word = 'café';\r\n";
+        std::fs::write(&path, format!("\u{feff}{source}")).unwrap();
+        assert_eq!(read_code_text(&path).unwrap(), source);
+        std::fs::write(&path, [0xff]).unwrap();
+        assert!(read_code_text(&path).unwrap_err().contains("UTF-8"));
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(1024 * 1024 + 1)
+            .unwrap();
+        assert!(read_code_text(&path).unwrap_err().contains("1 MiB"));
+    }
 
     #[test]
     fn reads_utf8_json_without_changing_its_tokens() {

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useEffectEvent, useLayoutEffect } from "react";
 import interLicense from "./assets/Inter-OFL.txt?raw";
 import qrLicense from "./assets/QR-MIT.txt?raw";
+import codeLicenses from "./assets/CodeFormatter-licenses.txt?raw";
 import "./styles/theme.css";
 import "./styles/layout.css";
 import { Workspace } from "./workspace/Workspace";
@@ -38,6 +39,7 @@ function CipherLoomMark({ size = 16 }: { size?: number }) {
 const LICENSES = [
   { name: "Inter", text: interLicense, url: "https://github.com/rsms/inter" },
   { name: "QR Code and PNG encoding", text: qrLicense },
+  { name: "Code Formatter", text: codeLicenses },
   { name: "FFmpeg", text: "This software uses libraries from the FFmpeg project under the LGPLv2.1.", url: "http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html" },
   { name: "JPEG XL", text: 'This software includes the JPEG XL codec (libjxl) under the BSD 3-Clause License.\n\nCopyright (c) the JPEG XL Project Authors. All rights reserved.\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\n1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n\n2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n\n3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.' },
   { name: "image (Rust)", text: "The image crate is dual-licensed under MIT and Apache 2.0.\n\nCopyright (c) 2014 PistonDevelopers.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files.", url: "https://github.com/image-rs/image/blob/main/LICENSE-MIT" },

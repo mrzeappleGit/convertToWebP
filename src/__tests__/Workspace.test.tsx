@@ -43,7 +43,16 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(18);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(19);
+  });
+
+  it("opens the Code Formatter from Developer without starting a job", async () => {
+    render(<App />);
+    click("Developer");
+    click("Code Formatter");
+    expect(await screen.findByRole("heading", { name: "Code Formatter" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Output" })).toHaveValue("");
+    expect(button("Format")).toBeDisabled();
   });
 
   it("keeps a single instance and retains text while hidden", async () => {

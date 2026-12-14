@@ -1275,6 +1275,7 @@ pub fn run() {
             media::export_gif, media::gif_preview, media::extract_audio,
             assets::inspect_art, assets::export_icons, assets::extract_palette, exports::save_text,
             exports::read_json,
+            exports::read_utf8,
             assets::encode_raster, assets::decode_raster, assets::save_raster,
             assets::validate_raster_file,
             pick_file,

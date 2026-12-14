@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -22,6 +22,7 @@ export interface Input {
 
 export const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
 export const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
+export const codeExtensions = ["html", "htm", "css", "js", "mjs", "cjs", "sql"];
 const imageFolder = "image folder";
 
 export const tools: Tool[] = [
@@ -136,6 +137,13 @@ export const tools: Tool[] = [
     keywords: ["pretty print", "beautify", "lint", "indent", "syntax", "compact"],
     accepts: ["json"],
     load: () => import("../components/Json").then(m => ({ default: m.Json })),
+  },
+  {
+    id: "code", name: "Code Formatter", category: "Developer", icon: "</>",
+    purpose: "Format or minify HTML, CSS, JavaScript and SQL.",
+    keywords: ["beautify", "indent", "syntax", "compact", "SQLite"],
+    accepts: codeExtensions,
+    load: () => import("../components/CodeFormatter").then(m => ({ default: m.CodeFormatter })),
   },
   {
     id: "base64", name: "Base64 Encoder", category: "Developer", icon: "64",
