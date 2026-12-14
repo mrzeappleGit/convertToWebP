@@ -1,8 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { useSourcePath } from "../workspace/inputs";
+import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
 import { useDesktopEvent } from "../workspace/desktop";
 
@@ -38,6 +40,12 @@ interface ConvertResult {
   outputPaths: string[];
 }
 
+async function listQueue(sourcePath: string): Promise<QueueFile[]> {
+  const files = await invoke<{ name: string; size: number }[]>("list_source_files", { sourcePath });
+  if (!files.length) throw Error("No supported images found.");
+  return files.map(({ name, size }) => ({ name, size, status: "pending" }));
+}
+
 export function ImageConverter() {
   const [sourcePath, setSourcePath] = usePersistentState("cipherloom.converter.sourcePath", "");
   const [destPath, setDestPath] = usePersistentState("cipherloom.converter.destPath", "");
@@ -66,34 +74,54 @@ export function ImageConverter() {
     })));
   });
 
-  const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
+  const source = useSourcePath(async ({ path }) => {
+    const queue = await listQueue(path);
+    selected.current = true;
+    setQueueFiles(queue);
+    setSourcePath(path);
+    setStats("");
+    setProgress(0);
+  });
+  const field = source.field(sourcePath);
+  const busy = pending || running;
+  const browse = async (type: "file" | "folder", destination = false) => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const args = type === "folder" ? { title: "Select folder" } : {
-      title: "Select image", filters: [{ name: "Images", extensions: ["jpg","jpeg","png","gif","bmp","webp","tiff","avif"] }],
+      title: "Select image", filters: [{ name: "Images", extensions: ["jpg","jpeg","png","gif","bmp","webp","tif","tiff","ico","avif"] }],
     };
-    const path = await track(invoke<string | null>(cmd, args));
-    if (path) setter(path);
+    const pick = () => invoke<string | null>(cmd, args);
+    if (!destination) return source.select(pick);
+    const path = await track(pick());
+    if (path) setDestPath(path);
   };
 
+  // Populate the saved queue only on mount. An explicit selection wins even
+  // when the restored path matches it and the old read finishes later.
+  const restored = useRef(sourcePath);
+  const selected = useRef(false);
   useEffect(() => {
-    if (!sourcePath) { setQueueFiles([]); return; }
-    track(invoke<{ name: string; size: number; path: string }[]>("list_source_files", { sourcePath }))
-      .then(files => setQueueFiles(files.map(f => ({ name: f.name, size: f.size, status: "pending" as const }))))
-      .catch(() => setQueueFiles([]));
-  }, [sourcePath, track]);
+    let canceled = false;
+    if (restored.current) {
+      listQueue(restored.current).then(files => {
+        if (!canceled && !selected.current) setQueueFiles(files);
+      }).catch(() => { /* The saved source may no longer exist. */ });
+    }
+    return () => { canceled = true; };
+  }, []);
 
   const targetSizeBytes = compress && sizeMode === "target"
     ? Math.round((Number(targetSize) || 0) * (targetUnit === "MB" ? 1048576 : 1024))
     : null;
 
-  const handleRun = async () => {
-    if (!sourcePath || !destPath) return;
+  const handleRun = async (input?: Input) => {
+    const path = input?.path ?? sourcePath;
+    if (!path || !destPath || busy) return;
     setRunning(true); setProgress(0); setStats("");
     setQueueFiles(prev => prev.map(f => ({ ...f, status: "pending" as const })));
 
     try {
       const r = await invoke<ConvertResult>(
-        "convert_images", { args: { sourcePath, destPath, format: format.toLowerCase(), quality, convert, compress, rename, resize, resizePercent, targetSizeBytes } }
+        "convert_images", { args: { sourcePath: path, destPath, format: format.toLowerCase(), quality, convert, compress, rename, resize, resizePercent, targetSizeBytes } }
       );
       setProgress(100);
       setQueueFiles(prev => prev.map(f => ({ ...f, status: "done" as const })));
@@ -110,20 +138,20 @@ export function ImageConverter() {
         <div className="wwk-panel-scroll">
           <Section title="Source">
             <div className="wwk-field-row">
-              <input className="wwk-input" value={sourcePath} onChange={e => setSourcePath(e.target.value)} placeholder="Drop a folder or file…" />
-              <button className="wwk-btn" onClick={() => browse("folder", setSourcePath)}>📁 Folder</button>
+              <input className="wwk-input" {...field} disabled={busy} placeholder="Drop a folder or file…" />
+              <button className="wwk-btn" disabled={busy} onClick={() => browse("folder")}>📁 Folder</button>
             </div>
             <div style={{ height: 6 }} />
             <div className="wwk-field-row">
               <input className="wwk-input" value="" readOnly placeholder="Or pick a single file…" />
-              <button className="wwk-btn" onClick={() => browse("file", setSourcePath)}>📄 File</button>
+              <button className="wwk-btn" disabled={busy} onClick={() => browse("file")}>📄 File</button>
             </div>
           </Section>
 
           <Section title="Destination">
             <div className="wwk-field-row">
               <input className="wwk-input" value={destPath} onChange={e => setDestPath(e.target.value)} placeholder="Output folder" />
-              <button className="wwk-btn" onClick={() => browse("folder", setDestPath)}>📁 Browse</button>
+              <button className="wwk-btn" disabled={busy} onClick={() => browse("folder", true)}>📁 Browse</button>
             </div>
           </Section>
 
@@ -187,8 +215,8 @@ export function ImageConverter() {
           <div className="wwk-progress" style={{ marginBottom: 12 }}>
             <div className="wwk-progress-fill" style={{ width: `${progress}%` }} />
           </div>
-          <button className="wwk-btn primary block lg" onClick={handleRun}
-            disabled={running || !sourcePath || !destPath || (targetSizeBytes !== null && targetSizeBytes <= 0)}>
+          <button className="wwk-btn primary block lg" {...source.action(handleRun)}
+            disabled={busy || !field.value || !destPath || (targetSizeBytes !== null && targetSizeBytes <= 0)}>
             ▶ {running ? "Converting…" : "Run"}
           </button>
         </div>

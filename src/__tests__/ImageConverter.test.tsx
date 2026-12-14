@@ -93,6 +93,7 @@ describe("ImageConverter", () => {
 
   it("shows the savings and file count returned by the native converter", async () => {
     vi.mocked(invoke)
+      .mockResolvedValueOnce({ path: "/photo.png", kind: "file", hasImages: false })
       .mockResolvedValueOnce([{ path: "/photo.png", name: "photo.png", size: 4096 }])
       .mockResolvedValueOnce({
         filesProcessed: 1, totalFiles: 1, inputSizeBytes: 4096, outputSizeBytes: 1024,
@@ -101,6 +102,8 @@ describe("ImageConverter", () => {
     render(<ImageConverter />);
     fireEvent.change(screen.getByPlaceholderText(/Drop a folder/), { target: { value: "/photo.png" } });
     fireEvent.change(screen.getByPlaceholderText("Output folder"), { target: { value: "/out" } });
+    expect(invoke).not.toHaveBeenCalledWith("list_source_files", expect.anything());
+    fireEvent.blur(screen.getByPlaceholderText(/Drop a folder/));
     await screen.findByText("photo.png");
     fireEvent.click(screen.getByRole("button", { name: /Run/ }));
 

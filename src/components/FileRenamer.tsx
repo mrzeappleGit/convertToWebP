@@ -3,6 +3,8 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { useSourcePath } from "../workspace/inputs";
+import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
 
 const CASE_OPTIONS = ["original", "lowercase", "UPPERCASE", "Title Case"];
@@ -31,30 +33,40 @@ export function FileRenamer() {
   const [pending, track] = usePending();
   useToolStatus(pending, false);
 
-  const args = () => ({ folderPath, singleFilePath: filePath, prefix, suffix, slug, caseMode });
+  const source = useSourcePath(async ({ kind, path }) => {
+    setFolderPath(kind === "folder" ? path : "");
+    setFilePath(kind === "file" ? path : "");
+    setPreviewItems([]);
+    setStats({ ready: 0, modified: 0, errors: 0 });
+  });
 
-  const handlePreview = async () => {
+  const args = (input?: Input) => ({
+    folderPath: input ? (input.kind === "folder" ? input.path : "") : folderPath,
+    singleFilePath: input ? (input.kind === "file" ? input.path : "") : filePath,
+    prefix, suffix, slug, caseMode,
+  });
+
+  const handlePreview = async (input?: Input) => {
     try {
-      const items = await invoke<PreviewItem[]>("preview_rename", { args: args() });
+      const items = await invoke<PreviewItem[]>("preview_rename", { args: args(input) });
       setPreviewItems(items);
       const mod = items.filter(i => i.changed).length;
       setStats({ ready: items.length - mod, modified: mod, errors: 0 });
     } catch (e) { console.error(e); }
   };
 
-  const handleRename = async () => {
+  const handleRename = async (input?: Input) => {
     try {
-      const r = await invoke<{ modified: number; errors: number; total: number }>("execute_rename", { args: args() });
+      const r = await invoke<{ modified: number; errors: number; total: number }>("execute_rename", { args: args(input) });
       setStats({ ready: r.total - r.modified - r.errors, modified: r.modified, errors: r.errors });
       setPreviewItems([]);
     } catch (e) { console.error(e); }
   };
 
-  const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
+  const browse = async (type: "file" | "folder") => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const a = type === "folder" ? { title: "Select folder" } : { title: "Select file", filters: [{ name: "All", extensions: ["*"] }] };
-    const p = await track(invoke<string | null>(cmd, a));
-    if (p) setter(p);
+    return source.select(() => invoke<string | null>(cmd, a));
   };
 
   return (
@@ -80,16 +92,16 @@ export function FileRenamer() {
 
         <Section title="Source">
           <div className="wwk-field-row">
-            <input className="wwk-input" value={folderPath} onChange={e => setFolderPath(e.target.value)} placeholder="Folder path…" />
-            <button className="wwk-btn" onClick={() => browse("folder", setFolderPath)}>📁 Browse</button>
+            <input className="wwk-input" {...source.field(folderPath, "folder")} disabled={pending} placeholder="Folder path…" />
+            <button className="wwk-btn" disabled={pending} onClick={() => browse("folder")}>📁 Browse</button>
           </div>
           <div style={{ height: 6 }} />
           <div className="wwk-field-row">
-            <input className="wwk-input" value={filePath} onChange={e => setFilePath(e.target.value)} placeholder="Or a single file…" />
-            <button className="wwk-btn" onClick={() => browse("file", setFilePath)}>📄 Browse</button>
+            <input className="wwk-input" {...source.field(filePath, "file")} disabled={pending} placeholder="Or a single file…" />
+            <button className="wwk-btn" disabled={pending} onClick={() => browse("file")}>📄 Browse</button>
           </div>
           <div style={{ marginTop: 10 }}>
-            <button className="wwk-btn" disabled={pending} onClick={() => track(handlePreview())}>Preview rename</button>
+            <button className="wwk-btn" disabled={pending} {...source.action(input => track(handlePreview(input)))}>Preview rename</button>
           </div>
         </Section>
 
@@ -117,7 +129,7 @@ export function FileRenamer() {
         )}
 
         <div className="row gap-3 center" style={{ marginTop: 8 }}>
-          <button className="wwk-btn primary lg" disabled={pending} onClick={() => track(handleRename())}>✓ Rename Files</button>
+          <button className="wwk-btn primary lg" disabled={pending} {...source.action(input => track(handleRename(input)))}>✓ Rename Files</button>
           <div className="row gap-4 center" style={{ marginLeft: "auto", fontSize: 11.5 }}>
             <span className="row gap-1 center"><span className="wwk-dot ok" /> Ready: {stats.ready}</span>
             <span className="row gap-1 center"><span className="wwk-dot active" /> Modified: {stats.modified}</span>

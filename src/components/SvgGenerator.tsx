@@ -3,13 +3,15 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
-import { usePending, useToolStatus } from "../workspace/session";
+import { decodeImage, useInputLoader } from "../workspace/inputs";
+import { usePending, useTool, useToolStatus } from "../workspace/session";
 
 type Point = { x: number; y: number };
 
 const SHAPE_OPTIONS = ["Circle", "Polygon", "Rectangle"];
 
 export function SvgGenerator() {
+  const active = useTool()?.active ?? true;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -71,6 +73,7 @@ export function SvgGenerator() {
 
   // ── Canvas resize ──────────────────────────────────────────
   useLayoutEffect(() => {
+    if (!active) return;
     const wrap = wrapRef.current;
     if (!wrap) return;
     const update = () => {
@@ -83,7 +86,7 @@ export function SvgGenerator() {
     const obs = new ResizeObserver(update);
     obs.observe(wrap);
     return () => obs.disconnect();
-  }, []);
+  }, [active]);
 
   // ── Wheel zoom (anchored at cursor) ────────────────────────
   const handleWheel = (e: WheelEvent) => {
@@ -206,39 +209,26 @@ export function SvgGenerator() {
         }
       }
     }
-  }, [canvasSize, imageLoaded, mode, circleOrig, polyOrig, polyClosed, rectOrigA, rectOrigB, radius, strokeWidth, color, zoom, getDisplayMetrics, origToCanvas]);
+  }, [canvasSize, imageLoaded, imageSize, mode, circleOrig, polyOrig, polyClosed, rectOrigA, rectOrigB, radius, strokeWidth, color, zoom, getDisplayMetrics, origToCanvas]);
 
   // ── Load image ───────────────────────────────────────────────
-  const handleLoadImage = async () => {
-    const path = await invoke<string | null>("pick_file", {
-      title: "Select an Image",
-      filters: [{ name: "Image Files", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
-    });
-    if (!path) return;
-    try {
-      const b64 = await invoke<string>("read_file_base64", { path });
-      const ext = path.split(".").pop()?.toLowerCase() ?? "png";
-      const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png"
-        : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "image/png";
-      const src = `data:${mime};base64,${b64}`;
-      const img = new Image();
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = reject;
-        img.src = src;
-      });
-      imageRef.current = img;
-      setImageSize({ w: img.width, h: img.height });
-      setImageLoaded(true);
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-      clearShape();
-      setAllElements([]);
-      setExportedCount(0);
-    } catch (e) {
-      console.error("Failed to load image:", e);
-    }
-  };
+  const select = useInputLoader(async ({ path }) => {
+    const img = await decodeImage(path);
+    imageRef.current = img;
+    setImageSize({ w: img.width, h: img.height });
+    setImageLoaded(true);
+    dragRef.current = null;
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    clearShape();
+    setAllElements([]);
+    setExportedCount(0);
+  });
+
+  const handleLoadImage = () => select(() => invoke<string | null>("pick_file", {
+    title: "Select an Image",
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
+  }));
 
   // ── Click handling ───────────────────────────────────────────
   const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -337,7 +327,7 @@ export function SvgGenerator() {
       {/* Canvas */}
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0, borderRight: "1px solid var(--border)", position: "relative" }}>
         <div className="row between center" style={{ padding: "10px 16px", flexShrink: 0 }}>
-          <button className="wwk-btn" disabled={pending} onClick={() => track(handleLoadImage())}>📁 Load Image</button>
+          <button className="wwk-btn" disabled={pending} onClick={handleLoadImage}>📁 Load Image</button>
           <div className="row gap-1 center" style={{
             background: "linear-gradient(180deg, var(--surface-2), var(--surface-1))",
             border: "1px solid var(--border)", borderRadius: 8, padding: 4,

@@ -3,6 +3,8 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { useSourcePath } from "../workspace/inputs";
+import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
 import { useDesktopEvent } from "../workspace/desktop";
 
@@ -42,25 +44,36 @@ export function VideoCompressor() {
   useDesktopEvent<string>("compress-log", line => setLog(p => [...p, line]));
   useEffect(() => { logEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [log]);
 
-  const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
+  const source = useSourcePath(async ({ path }) => {
+    setSrc(path);
+    setLog([]);
+    setResult(null);
+    setError("");
+  });
+  const field = source.field(src);
+  const busy = pending || running;
+  const browse = async (type: "file" | "folder", destination = false) => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const a = type === "folder" ? { title: "Output folder" } : {
       title: "Select video", filters: [{ name: "Video", extensions: ["mp4","webm","avi","mkv","mov","flv","wmv"] }],
     };
-    const p = await track(invoke<string | null>(cmd, a));
-    if (p) setter(p);
+    const pick = () => invoke<string | null>(cmd, a);
+    if (!destination) return source.select(pick);
+    const path = await track(pick());
+    if (path) setDest(path);
   };
 
   const targetBytes = Math.round((Number(size) || 0) * UNIT_BYTES[unit]);
-  const canRun = !!src && targetBytes > 0 && !running;
+  const canRun = !!field.value && targetBytes > 0 && !busy;
 
-  const handleCompress = async () => {
-    if (!canRun) return;
+  const handleCompress = async (input?: Input) => {
+    const path = input?.path ?? src;
+    if (!canRun || !path) return;
     setRunning(true); setResult(null); setError("");
     setLog([`Target: ${formatSize(targetBytes)} — quality and resolution are picked automatically`]);
     try {
       const r = await invoke<CompressResult>("compress_video", {
-        args: { sourcePath: src, destPath: dest, format: fmt, targetSizeBytes: targetBytes },
+        args: { sourcePath: path, destPath: dest, format: fmt, targetSizeBytes: targetBytes },
       });
       setResult(r);
       setLog(p => [...p, `\n✓ Done: ${r.outputPath}`]);
@@ -76,14 +89,14 @@ export function VideoCompressor() {
         <div className="wwk-panel-scroll">
           <Section title="Source Video">
             <div className="wwk-field-row">
-              <input className="wwk-input" value={src} onChange={e => setSrc(e.target.value)} placeholder="Select a video file…" />
-              <button className="wwk-btn" onClick={() => browse("file", setSrc)}>📁 Browse</button>
+              <input className="wwk-input" {...field} disabled={busy} placeholder="Select a video file…" />
+              <button className="wwk-btn" disabled={busy} onClick={() => browse("file")}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Destination">
             <div className="wwk-field-row">
               <input className="wwk-input" value={dest} onChange={e => setDest(e.target.value)} placeholder="Same as source…" />
-              <button className="wwk-btn" onClick={() => browse("folder", setDest)}>📁 Browse</button>
+              <button className="wwk-btn" disabled={busy} onClick={() => browse("folder", true)}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Format">
@@ -122,7 +135,7 @@ export function VideoCompressor() {
           )}
         </div>
         <div className="wwk-panel-pinned">
-          <button className="wwk-btn primary block lg" onClick={handleCompress} disabled={!canRun}>
+          <button className="wwk-btn primary block lg" {...source.action(handleCompress)} disabled={!canRun}>
             🗜 {running ? "Compressing…" : "Compress"}
           </button>
         </div>

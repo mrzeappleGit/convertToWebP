@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import "./styles/theme.css";
 import "./styles/layout.css";
 import { Workspace } from "./workspace/Workspace";
+import { InputProvider } from "./workspace/inputs";
 import { SessionProvider, useGuard, useWorkspace } from "./workspace/session";
 import { requestClose, subscribeClose, useDesktopEvent, watchSubscription } from "./workspace/desktop";
 import { THEMES, applyTheme } from "./themes";
@@ -54,7 +55,7 @@ async function openUrl(url: string) {
 }
 
 function App() {
-  return <SessionProvider><Shell /></SessionProvider>;
+  return <SessionProvider><InputProvider><Shell /></InputProvider></SessionProvider>;
 }
 
 function Shell() {

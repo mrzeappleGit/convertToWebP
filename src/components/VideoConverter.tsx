@@ -3,6 +3,8 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
+import { useSourcePath } from "../workspace/inputs";
+import type { Input } from "../workspace/catalog";
 import { usePending, useToolStatus } from "../workspace/session";
 import { useDesktopEvent } from "../workspace/desktop";
 
@@ -39,21 +41,31 @@ export function VideoConverter() {
     setAc(f === "webm" ? "Opus" : "AAC");
   };
 
-  const browse = async (type: "file" | "folder", setter: (v: string) => void) => {
+  const source = useSourcePath(async ({ path }) => {
+    setSrc(path);
+    setLog([]);
+    setProgress(0);
+  });
+  const field = source.field(src);
+  const busy = pending || converting;
+  const browse = async (type: "file" | "folder", destination = false) => {
     const cmd = type === "folder" ? "pick_folder" : "pick_file";
     const a = type === "folder" ? { title: "Output folder" } : {
       title: "Select video", filters: [{ name: "Video", extensions: ["mp4","webm","avi","mkv","mov","flv","wmv"] }],
     };
-    const p = await track(invoke<string | null>(cmd, a));
-    if (p) setter(p);
+    const pick = () => invoke<string | null>(cmd, a);
+    if (!destination) return source.select(pick);
+    const path = await track(pick());
+    if (path) setDest(path);
   };
 
-  const handleConvert = async () => {
-    if (!src) return;
+  const handleConvert = async (input?: Input) => {
+    const path = input?.path ?? src;
+    if (!path || busy) return;
     setConverting(true); setProgress(0); setLog(["Starting FFmpeg…"]);
     try {
       const r = await invoke<string>("convert_video", {
-        args: { sourcePath: src, destPath: dest, format: fmt, videoCodec: V_MAP[vc], audioCodec: A_MAP[ac], crf, resolution: res },
+        args: { sourcePath: path, destPath: dest, format: fmt, videoCodec: V_MAP[vc], audioCodec: A_MAP[ac], crf, resolution: res },
       });
       setProgress(100);
       setLog(p => [...p, `\n✓ Done: ${r}`]);
@@ -67,14 +79,14 @@ export function VideoConverter() {
         <div className="wwk-panel-scroll">
           <Section title="Source Video">
             <div className="wwk-field-row">
-              <input className="wwk-input" value={src} onChange={e => setSrc(e.target.value)} placeholder="Select a video file…" />
-              <button className="wwk-btn" onClick={() => browse("file", setSrc)}>📁 Browse</button>
+              <input className="wwk-input" {...field} disabled={busy} placeholder="Select a video file…" />
+              <button className="wwk-btn" disabled={busy} onClick={() => browse("file")}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Destination">
             <div className="wwk-field-row">
               <input className="wwk-input" value={dest} onChange={e => setDest(e.target.value)} placeholder="Same as source…" />
-              <button className="wwk-btn" onClick={() => browse("folder", setDest)}>📁 Browse</button>
+              <button className="wwk-btn" disabled={busy} onClick={() => browse("folder", true)}>📁 Browse</button>
             </div>
           </Section>
           <Section title="Format">
@@ -117,7 +129,7 @@ export function VideoConverter() {
             aria-label="Conversion progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
             <div className="wwk-progress-fill" style={{ width: `${progress}%` }} />
           </div>
-          <button className="wwk-btn primary block lg" onClick={handleConvert} disabled={converting || !src}>
+          <button className="wwk-btn primary block lg" {...source.action(handleConvert)} disabled={busy || !field.value}>
             ▶ {converting ? "Converting…" : "Convert"}
           </button>
         </div>

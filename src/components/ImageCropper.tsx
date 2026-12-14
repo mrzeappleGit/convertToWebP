@@ -3,7 +3,8 @@ import { Section } from "./Section";
 import { PillSelector } from "./PillSelector";
 import { invoke } from "../invoke";
 import { usePersistentState } from "../useSettings";
-import { usePending, useToolStatus } from "../workspace/session";
+import { decodeImage, useInputLoader } from "../workspace/inputs";
+import { useTool, useToolStatus } from "../workspace/session";
 
 type Rect = { x: number; y: number; w: number; h: number };
 
@@ -23,6 +24,7 @@ const FORMAT_OPTIONS = [
 ];
 
 export function ImageCropper() {
+  const active = useTool()?.active ?? true;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
@@ -39,8 +41,7 @@ export function ImageCropper() {
   // Crop rect in original image coordinates
   const [crop, setCrop] = useState<Rect | null>(null);
   const [savedCrop, setSavedCrop] = useState<Rect | null>(null);
-  const [loading, track] = usePending();
-  useToolStatus(loading || saving, !!crop && (crop.x !== savedCrop?.x || crop.y !== savedCrop.y ||
+  useToolStatus(saving, !!crop && (crop.x !== savedCrop?.x || crop.y !== savedCrop.y ||
     crop.w !== savedCrop.w || crop.h !== savedCrop.h));
 
   // Drag state
@@ -78,6 +79,7 @@ export function ImageCropper() {
 
   // ── Canvas resize ───────────────────────────────────────
   useLayoutEffect(() => {
+    if (!active) return;
     const wrap = wrapRef.current;
     if (!wrap) return;
     const update = () => {
@@ -88,7 +90,7 @@ export function ImageCropper() {
     const obs = new ResizeObserver(update);
     obs.observe(wrap);
     return () => obs.disconnect();
-  }, []);
+  }, [active]);
 
   // ── Draw ────────────────────────────────────────────────
   useEffect(() => {
@@ -275,33 +277,23 @@ export function ImageCropper() {
   const handleMouseUp = () => { dragState.current = null; };
 
   // ── Image loading ───────────────────────────────────────
-  const handleLoadImage = async () => {
-    const path = await invoke<string | null>("pick_file", {
-      title: "Select an Image to Crop",
-      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
-    });
-    if (!path) return;
-    try {
-      const b64 = await invoke<string>("read_file_base64", { path });
-      const ext = path.split(".").pop()?.toLowerCase() ?? "png";
-      const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png"
-        : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "image/png";
-      const img = new Image();
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = reject;
-        img.src = `data:${mime};base64,${b64}`;
-      });
-      imageRef.current = img;
-      setImagePath(path);
-      setSavedPath("");
-      setImageSize({ w: img.width, h: img.height });
-      setImageLoaded(true);
-      const region = { x: 0, y: 0, w: img.width, h: img.height };
-      setCrop(region);
-      setSavedCrop(region);
-    } catch (e) { console.error(e); }
-  };
+  const select = useInputLoader(async ({ path }) => {
+    const img = await decodeImage(path);
+    imageRef.current = img;
+    setImageSize({ w: img.width, h: img.height });
+    setImageLoaded(true);
+    dragState.current = null;
+    setImagePath(path);
+    setSavedPath("");
+    const region = { x: 0, y: 0, w: img.width, h: img.height };
+    setCrop(region);
+    setSavedCrop(region);
+  });
+
+  const handleLoadImage = () => select(() => invoke<string | null>("pick_file", {
+    title: "Select an Image to Crop",
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp"] }],
+  }));
 
   // ── Save cropped image ──────────────────────────────────
   const handleSave = async () => {
@@ -344,7 +336,7 @@ export function ImageCropper() {
       {/* Canvas */}
       <div style={{ display: "flex", flexDirection: "column", minWidth: 0, borderRight: "1px solid var(--border)" }}>
         <div className="row between center" style={{ padding: "10px 16px", flexShrink: 0 }}>
-          <button className="wwk-btn" disabled={saving || loading} onClick={() => track(handleLoadImage())}>📁 Load Image</button>
+          <button className="wwk-btn" disabled={saving} onClick={handleLoadImage}>📁 Load Image</button>
           {imageLoaded && (
             <span className="mono dim tnum" style={{ fontSize: 11 }}>
               {imageSize.w}×{imageSize.h}
@@ -458,7 +450,7 @@ export function ImageCropper() {
               if (imageRef.current) setCrop({ x: 0, y: 0, w: imageRef.current.width, h: imageRef.current.height });
             }} disabled={!imageLoaded}>Reset</button>
             <button className="wwk-btn primary flex1" onClick={handleSave}
-              disabled={saving || loading || !crop || crop.w < 1 || crop.h < 1}>
+              disabled={saving || !crop || crop.w < 1 || crop.h < 1}>
               ✂ {saving ? "Saving…" : "Save Cropped"}
             </button>
           </div>

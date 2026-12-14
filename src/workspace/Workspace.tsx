@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type JSX } from "react";
+import { Component as ReactComponent, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type JSX, type PropsWithChildren } from "react";
+import { LoadFailure } from "./inputs";
 import { tools, type ToolId } from "./catalog";
 import { Dashboard, Icon } from "./Dashboard";
 import { ToolProvider, useWorkspace } from "./session";
@@ -7,6 +8,14 @@ import "../styles/workspace.css";
 
 const panes = new Map(tools.map(tool => [tool.id, { ...tool, Component: lazy(tool.load) }]));
 const categories = [...new Set(tools.map(tool => tool.category))];
+
+class PaneBoundary extends ReactComponent<PropsWithChildren<{ id: ToolId }>> {
+  state = { error: null };
+  static getDerivedStateFromError(error: unknown) { return { error }; }
+  render() {
+    return this.state.error ? <LoadFailure id={this.props.id} error={this.state.error} /> : this.props.children;
+  }
+}
 
 export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.Element {
   const { tabs, dispatch, prefs, setPrefs, busy, transferring, closeTab, installing } = useWorkspace();
@@ -146,9 +155,11 @@ export function Workspace({ onTitle }: { onTitle(label: string): void }): JSX.El
             return (
               <div key={id} role="tabpanel" className="ws-pane" id={`pane-${id}`}
                 aria-labelledby={`tab-${id}`} hidden={id !== tabs.active} inert={transferring(id)}>
-                <Suspense fallback={<p role="status">Loading {name}…</p>}>
-                  <ToolProvider id={id} active={id === tabs.active}><Component /></ToolProvider>
-                </Suspense>
+                <PaneBoundary id={id}>
+                  <Suspense fallback={<p role="status">Loading {name}…</p>}>
+                    <ToolProvider id={id} active={id === tabs.active}><Component /></ToolProvider>
+                  </Suspense>
+                </PaneBoundary>
               </div>
             );
           })}

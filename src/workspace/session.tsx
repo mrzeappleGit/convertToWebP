@@ -15,6 +15,7 @@ interface Session {
   busy: (id: ToolId) => boolean;
   transferring: (id: ToolId) => boolean;
   setTransferring: (id: ToolId, value: boolean) => void;
+  claimTransfer: (id: ToolId) => boolean;
   installing: boolean;
   setInstalling: (value: boolean) => void;
   closeTab: (id: ToolId, onApproved: () => void) => void;
@@ -120,6 +121,12 @@ export function SessionProvider({ children }: PropsWithChildren) {
     else transfers.current.delete(id);
     setTransferIds(new Set(transfers.current));
   }, []);
+  // Two requests can pass an async guard in the same turn. Claim the tool synchronously.
+  const claimTransfer = useCallback((id: ToolId) => {
+    if (installLock.current || pending.current || transfers.current.has(id) || statuses.current.get(id)?.busy) return false;
+    setTransferring(id, true);
+    return true;
+  }, [setTransferring]);
   const setInstalling = useCallback((value: boolean) => {
     installLock.current = value;
     setInstallState(value);
@@ -161,7 +168,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
 
   return (
     <WorkspaceContext.Provider value={{ tabs, dispatch, prefs, setPrefs, report, closeTab,
-      installing, setInstalling, setTransferring, transferring: id => transferIds.has(id),
+      installing, setInstalling, setTransferring, claimTransfer, transferring: id => transferIds.has(id),
       busy: id => busyIds.has(id) || transferIds.has(id) }}>
       <GuardContext.Provider value={guard}>{children}</GuardContext.Provider>
       {prompt && <WorkDialog prompt={prompt} finish={finish} />}
