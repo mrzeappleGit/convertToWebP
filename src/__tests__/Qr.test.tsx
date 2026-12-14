@@ -1,8 +1,9 @@
-﻿import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { decode } from "fast-png";
 import jsQR from "jsqr";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Qr } from "../components/Qr";
+import { handleQrRequest, type QrRequest, type QrResponse } from "../components/qrImage";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("../invoke", () => ({ invoke }));
@@ -10,8 +11,33 @@ vi.mock("../invoke", () => ({ invoke }));
 const payload = "  https://example.invalid/雪?emoji=🧶  ";
 const edit = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const save = (format: string) => screen.getByRole("button", { name: "Save " + format });
+const preview = () => screen.findByRole("img", { name: "QR code preview" });
+
+class TestWorker {
+  static automatic = true;
+  static jobs: Array<{ worker: TestWorker; request: QrRequest }> = [];
+  onmessage?: (event: { data: QrResponse }) => void;
+  onerror?: () => void;
+  terminate = vi.fn();
+
+  postMessage(request: QrRequest) {
+    TestWorker.jobs.push({ worker: this, request });
+    if (TestWorker.automatic) queueMicrotask(() => this.reply(request));
+  }
+
+  reply(request: QrRequest) {
+    try {
+      this.onmessage?.({ data: handleQrRequest(request) });
+    } catch (error) {
+      this.onmessage?.({ data: { error: (error as Error).message } });
+    }
+  }
+}
 
 beforeEach(() => {
+  vi.stubGlobal("Worker", TestWorker);
+  TestWorker.jobs = [];
+  TestWorker.automatic = true;
   invoke.mockReset();
   invoke.mockImplementation(async (command: string, args) => {
     if (command === "save_file_dialog") return args.defaultName;
@@ -26,6 +52,7 @@ describe("QR Code Generator", () => {
     render(<Qr />);
     edit("Text or URL", payload);
     edit("Export size (px)", "321");
+    await preview();
     fireEvent.click(save("PNG"));
     await screen.findByText("Saved: qr-code-2.png");
     const { data } = invoke.mock.calls.find(([command]) => command === "save_raster")![1];
@@ -52,11 +79,12 @@ describe("QR Code Generator", () => {
   it("exports SVG with the same geometry as the preview and a four-module border", async () => {
     render(<Qr />);
     edit("Text or URL", payload);
+    await preview();
     fireEvent.click(save("SVG"));
     await screen.findByText("Saved: qr-code-2.svg");
     const { content } = invoke.mock.calls.find(([command]) => command === "save_text")![1];
     const svg = new DOMParser().parseFromString(content, "image/svg+xml").documentElement;
-    const preview = screen.getByRole("img", { name: "QR code preview" });
+    const previewSvg = screen.getByRole("img", { name: "QR code preview" });
     const [x, y, side, height] = svg.getAttribute("viewBox")!.split(" ").map(Number);
     expect(x).toBe(0);
     expect(y).toBe(0);
@@ -65,7 +93,7 @@ describe("QR Code Generator", () => {
     expect(svg.getAttribute("width")).toBe(svg.getAttribute("height"));
     expect(Number(svg.getAttribute("width")) % side).toBe(0);
     const path = svg.querySelector("path")!.getAttribute("d");
-    expect(path).toBe(preview.querySelector("path")!.getAttribute("d"));
+    expect(path).toBe(previewSvg.querySelector("path")!.getAttribute("d"));
 
     const scale = 4;
     const width = side * scale;
@@ -87,12 +115,13 @@ describe("QR Code Generator", () => {
     expect(jsQR(rgba, width, width)?.data).toBe(payload);
   });
 
-  it("warns on low contrast and blocks invalid settings, blank text and excess UTF-8 data", () => {
+  it("warns on low contrast and blocks invalid settings, blank text and excess UTF-8 data", async () => {
     render(<Qr />);
     expect(save("PNG")).toBeDisabled();
     edit("Text or URL", "  ");
     expect(save("SVG")).toBeDisabled();
     edit("Text or URL", "Scan this");
+    await preview();
     edit("Foreground", "#eeeeee");
     expect(screen.getByText(/low contrast/i)).toBeVisible();
     expect(save("SVG")).toBeEnabled();
@@ -104,7 +133,7 @@ describe("QR Code Generator", () => {
     expect(save("PNG")).toBeDisabled();
     edit("Export size (px)", "512");
     edit("Text or URL", "界".repeat(1000));
-    expect(screen.getByRole("alert")).toHaveTextContent(/too long/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/too long/i);
     expect(save("SVG")).toBeDisabled();
     expect(screen.queryByRole("img", { name: "QR code preview" })).toBeNull();
   });
@@ -112,6 +141,7 @@ describe("QR Code Generator", () => {
   it("leaves the last successful export on cancellation and clears it on edit or failure", async () => {
     render(<Qr />);
     edit("Text or URL", "first");
+    await preview();
     fireEvent.click(save("SVG"));
     await screen.findByText("Saved: qr-code-2.svg");
     invoke.mockResolvedValueOnce(null);
@@ -132,11 +162,49 @@ describe("QR Code Generator", () => {
     invoke.mockResolvedValueOnce("qr-code.svg").mockReturnValueOnce(pending);
     render(<Qr />);
     edit("Text or URL", "old");
+    await preview();
     fireEvent.click(save("SVG"));
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
     edit("Text or URL", "new");
     finish("qr-code.svg");
     await waitFor(() => expect(save("SVG")).toBeEnabled());
     expect(screen.queryByText("Saved: qr-code.svg")).toBeNull();
+  });
+
+  it("gates exports on worker results, retries a failed preview and ignores a stale worker response", async () => {
+    TestWorker.automatic = false;
+    render(<Qr />);
+    edit("Text or URL", "old preview");
+    const old = TestWorker.jobs[0];
+    expect(save("SVG")).toBeDisabled();
+    edit("Text or URL", "new preview");
+    expect(old.worker.terminate).toHaveBeenCalled();
+    const latest = TestWorker.jobs[1];
+    await act(() => latest.worker.onerror?.());
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not generate the QR preview.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry preview" }));
+    const retry = TestWorker.jobs[2];
+    expect(retry.request).toEqual({ kind: "matrix", text: "new preview", correction: "M" });
+    await act(() => retry.worker.reply(retry.request));
+    const latestPath = (await preview()).querySelector("path")!.getAttribute("d");
+    await act(() => old.worker.reply(old.request));
+    expect((await preview()).querySelector("path")!.getAttribute("d")).toBe(latestPath);
+    expect(save("SVG")).toBeEnabled();
+  });
+
+  it("does not write a PNG when an edit supersedes its encoding worker", async () => {
+    render(<Qr />);
+    edit("Text or URL", "old QR");
+    await preview();
+    TestWorker.automatic = false;
+    fireEvent.click(save("PNG"));
+    await waitFor(() => expect(TestWorker.jobs).toHaveLength(2));
+    const png = TestWorker.jobs[1];
+    expect(png.request.kind).toBe("png");
+    edit("Foreground", "#222222");
+    await act(() => png.worker.reply(png.request));
+    expect(save("PNG")).toBeEnabled();
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(["save_file_dialog"]);
   });
 });

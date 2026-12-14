@@ -1,18 +1,14 @@
-﻿import { useMemo, useRef, useState } from "react";
-import { encode } from "fast-png";
-import qrcode from "qrcode-generator";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../invoke";
 import { SendTo } from "../workspace/SendTo";
 import { usePending, useToolStatus } from "../workspace/session";
-import { channels, ratio } from "./colors";
+import { ratio } from "./colors";
 import { savePath, ToolPanel } from "./ToolPanel";
+import type { Correction, Matrix, QrRequest, QrResponse } from "./qrImage";
 
-type Correction = "L" | "M" | "Q" | "H";
-type Run = { x: number; y: number; length: number };
+type Generation = { revision: number; matrix?: Matrix; error?: string; retry?: boolean };
 type Format = "png" | "svg";
 
-const utf8 = new TextEncoder();
-const maxPayloadBytes = 2953;
 const maxSize = 2048;
 const minMargin = 4;
 const maxMargin = Math.floor((maxSize - 21) / 2);
@@ -21,97 +17,93 @@ const corrections: ReadonlyArray<[Correction, string]> = [
 ];
 const defaults = {
   text: "", foreground: "#000000", background: "#ffffff", correction: "M" as Correction,
-  size: "512", margin: String(minMargin),
+  size: "512", margin: String(minMargin), generation: 0,
 };
 
-qrcode.stringToBytes = text => Array.from(utf8.encode(text));
-
-function makeMatrix(text: string, correction: Correction) {
-  if (!text.trim()) return {};
-  const capacity = "Text is too long for this error correction level. Shorten it or choose a lower level.";
-  if (text.length > maxPayloadBytes || utf8.encode(text).length > maxPayloadBytes) return { error: capacity };
-
-  const matrix = qrcode(0, correction);
-  matrix.addData(text, "Byte");
-  try {
-    matrix.make();
-    return { matrix };
-  } catch (error) {
-    return { error: String(error).startsWith("code length overflow") ? capacity : "Could not generate the QR code." };
-  }
-}
-
-function darkRuns(matrix: NonNullable<ReturnType<typeof makeMatrix>["matrix"]>, margin: number) {
-  const modules = matrix.getModuleCount();
-  const runs: Run[] = [];
-  for (let row = 0; row < modules; row++) {
-    let start = 0;
-    while (start < modules) {
-      if (!matrix.isDark(row, start)) {
-        start++;
-        continue;
-      }
-      let end = start + 1;
-      while (end < modules && matrix.isDark(row, end)) end++;
-      runs.push({ x: start + margin, y: row + margin, length: end - start });
-      start = end;
+function requestQr(request: QrRequest, signal?: AbortSignal) {
+  return new Promise<QrResponse>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const worker = new Worker(new URL("./qrImage.worker.ts", import.meta.url), { type: "module" });
+    function finish() {
+      worker.terminate();
+      signal?.removeEventListener("abort", abort);
     }
-  }
-  return runs;
-}
-
-function pngData(runs: Run[], pixels: number, scale: number, foreground: string, background: string) {
-  const dark = channels(foreground);
-  const light = channels(background);
-  const stride = pixels * 3;
-  const data = new Uint8Array(pixels * stride);
-  for (let x = 0; x < stride; x += 3) data.set(light, x);
-  for (let y = 1; y < pixels; y++) data.copyWithin(y * stride, 0, stride);
-  for (const run of runs) {
-    const startX = run.x * scale * 3;
-    const endX = startX + run.length * scale * 3;
-    for (let row = run.y * scale; row < (run.y + 1) * scale; row++) {
-      const rowStart = row * stride;
-      for (let offset = rowStart + startX; offset < rowStart + endX; offset += 3) data.set(dark, offset);
+    function abort() {
+      finish();
+      reject(signal?.reason);
     }
-  }
-  const png = encode({ width: pixels, height: pixels, channels: 3, depth: 8, data });
-  let binary = "";
-  for (const byte of png) binary += String.fromCharCode(byte);
-  return "data:image/png;base64," + btoa(binary);
+    function fail() {
+      finish();
+      reject(Error("The QR worker stopped. Try again."));
+    }
+    worker.onmessage = ({ data }: MessageEvent<QrResponse>) => {
+      finish();
+      resolve(data);
+    };
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      worker.postMessage(request);
+    } catch {
+      fail();
+    }
+  });
 }
 
 export function Qr() {
   const [draft, setDraft] = useState(defaults);
+  const [result, setResult] = useState<Generation>();
   const [saved, setSaved] = useState<string>();
   const [error, setError] = useState("");
   const [dirty, setDirty] = useState(false);
   const [busy, track] = usePending();
   const revision = useRef(0);
-  useToolStatus(busy, dirty);
+  const { text, foreground, background, correction, generation } = draft;
+  const hasText = !!text.trim();
+  const currentResult = hasText && result?.revision === generation ? result : undefined;
+  const matrix = currentResult?.matrix;
+  const generating = hasText && !currentResult;
+  useToolStatus(busy || generating, dirty);
 
-  const { text, foreground, background, correction } = draft;
-  const { matrix, error: matrixError } = useMemo(() => makeMatrix(text, correction), [text, correction]);
+  useEffect(() => {
+    if (!hasText) return;
+    const controller = new AbortController();
+    requestQr({ kind: "matrix", text, correction }, controller.signal).then(response => {
+      if (controller.signal.aborted) return;
+      if ("matrix" in response) setResult({ revision: generation, matrix: response.matrix });
+      else if ("error" in response) setResult({ revision: generation, error: response.error });
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setResult({ revision: generation, error: "Could not generate the QR preview.", retry: true });
+      }
+    });
+    return () => controller.abort();
+  }, [hasText, text, correction, generation]);
+
   const size = Number(draft.size);
   const margin = Number(draft.margin);
-  const side = (matrix?.getModuleCount() ?? 21) + 2 * margin;
+  const side = (matrix?.modules ?? 21) + 2 * margin;
   const validMargin = Number.isInteger(margin) && margin >= minMargin && margin <= maxMargin;
   const validSize = Number.isInteger(size) && size >= side && size <= maxSize;
   const scale = Math.floor(size / side);
   const pixels = side * scale;
   const warning = ratio(foreground, background) < 4.5;
-  const validation = matrixError || (!validMargin ? `Margin must be a whole number of at least ${minMargin} and at most ${maxMargin} modules.`
+  const validation = currentResult?.error || (!validMargin ? `Margin must be a whole number of at least ${minMargin} and at most ${maxMargin} modules.`
     : side > maxSize ? "Reduce the margin to fit the QR code within the maximum export size."
     : !validSize ? `Export size must be a whole number between ${side} and ${maxSize} pixels.`
     : foreground === background ? "Choose different foreground and background colors." : "");
-  const runs = useMemo(() => matrix && validMargin && side <= maxSize ? darkRuns(matrix, margin) : undefined,
-    [matrix, validMargin, side, margin]);
-  const pathData = useMemo(() => runs?.map(({ x, y, length }) => `M${x} ${y}h${length}v1h-${length}z`).join(""), [runs]);
+  const runs = validMargin && side <= maxSize ? matrix?.runs : undefined;
+  const pathData = useMemo(() => runs?.map(({ x, y, length }) => `M${x + margin} ${y + margin}h${length}v1h-${length}z`).join(""), [runs, margin]);
   const previewPixels = side * Math.max(1, Math.floor(220 / side));
 
   function update<Key extends keyof typeof draft>(key: Key, value: (typeof draft)[Key]) {
     revision.current++;
-    setDraft(current => ({ ...current, [key]: value }));
+    setDraft(current => ({
+      ...current,
+      [key]: value,
+      generation: current.generation + (key === "text" || key === "correction" ? 1 : 0),
+    }));
     setDirty(true);
     setSaved(undefined);
     setError("");
@@ -126,8 +118,9 @@ export function Qr() {
         if (!path || current !== revision.current) return;
         setSaved(undefined);
         setError("");
-        const actual = format === "svg"
-          ? await invoke<string>("save_text", {
+        let actual: string;
+        if (format === "svg") {
+          actual = await invoke<string>("save_text", {
             path,
             content: [
               `<svg xmlns="http://www.w3.org/2000/svg" width="${pixels}" height="${pixels}" viewBox="0 0 ${side} ${side}" shape-rendering="crispEdges">`,
@@ -135,8 +128,13 @@ export function Qr() {
               `<path fill="${foreground}" d="${pathData}"/>`,
               "</svg>",
             ].join("\n"),
-          })
-          : await invoke<string>("save_raster", { path, data: pngData(runs, pixels, scale, foreground, background) });
+          });
+        } else {
+          const response = await requestQr({ kind: "png", settings: { runs, pixels, scale, margin, foreground, background } });
+          if (current !== revision.current) return;
+          if (!("data" in response)) throw Error("error" in response ? response.error : "Could not generate the PNG.");
+          actual = await invoke<string>("save_raster", { path, data: response.data });
+        }
         if (current !== revision.current) return;
         setSaved(actual);
         setDirty(false);
@@ -149,7 +147,7 @@ export function Qr() {
   }
 
   return (
-    <ToolPanel title="QR Code Generator" busy={busy} error={validation || error}>
+    <ToolPanel title="QR Code Generator" busy={busy || generating} error={validation || error}>
       <div className="tool-grid">
         <section className="tool-section" aria-label="QR settings">
           <label>Text or URL
@@ -190,7 +188,9 @@ export function Qr() {
               <rect width={side} height={side} fill={background} />
               <path fill={foreground} d={pathData} />
             </svg>
-          ) : <p className="tool-note">{text.trim() ? "Preview unavailable." : "Enter text or a URL to preview the code."}</p>}
+          ) : !generating && <p className="tool-note">{hasText ? "Preview unavailable." : "Enter text or a URL to preview the code."}</p>}
+          {currentResult?.retry && <button className="wwk-btn" type="button"
+            onClick={() => setDraft(current => ({ ...current, generation: current.generation + 1 }))}>Retry preview</button>}
           {runs && !validation && <p className="tool-note">{pixels} × {pixels} pixels · {scale} px per module</p>}
           <div className="tool-row">
             <button className="wwk-btn primary" disabled={!runs || !!validation || busy} onClick={() => void save("png")}>Save PNG</button>
