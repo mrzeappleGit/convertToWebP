@@ -161,7 +161,7 @@ pub(crate) enum Step {
         prefix: String,
         suffix: String,
         slug: bool,
-        case_mode: String,
+        case_mode: crate::RenameCase,
     },
     Export {
         folder: PathBuf,
@@ -178,33 +178,9 @@ pub(crate) struct Target {
     watch: Option<crate::watch::Trees>,
 }
 
-fn part(name: &str) -> bool {
-    !name
-        .chars()
-        .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
-}
-
 fn safe_name(file: &Path) -> Result<()> {
     let name = file.to_str().ok_or("Choose a Unicode filename.")?;
-    let base = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_uppercase();
-    if !part(name)
-        || name.encode_utf16().count() > 255
-        || base.is_empty()
-        || matches!(
-            base.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
-        || (base.starts_with("LPT") || base.starts_with("COM"))
-            && base.chars().count() == 4
-            && base.ends_with([
-                '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³',
-            ])
-    {
+    if !crate::safe_filename(name) || name.trim_start().starts_with('.') {
         return Err(format!(
             "Unsafe output filename {name}. Change Rename copy."
         ));
@@ -437,20 +413,9 @@ impl Step {
                 slug,
                 case_mode,
             } => {
-                if !part(prefix)
-                    || !part(suffix)
-                    || prefix.chars().count() > 128
-                    || suffix.chars().count() > 128
-                {
+                if prefix.chars().count() > 128 || suffix.chars().count() > 128 {
                     return Err("Enter a safe prefix and suffix.".into());
                 }
-                let case = match case_mode.as_str() {
-                    "original" => "",
-                    "lowercase" => "lower",
-                    "UPPERCASE" => "upper",
-                    "Title Case" => "title",
-                    _ => return Err("Invalid filename case.".into()),
-                };
                 output = crate::compute_new_name(
                     name.to_str().ok_or("Invalid filename.")?,
                     &crate::RenameArgs {
@@ -459,7 +424,7 @@ impl Step {
                         prefix: prefix.clone(),
                         suffix: suffix.clone(),
                         slug: *slug,
-                        case_mode: case.into(),
+                        case_mode: *case_mode,
                     },
                 )
                 .into();

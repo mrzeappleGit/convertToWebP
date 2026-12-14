@@ -257,6 +257,34 @@ describe("Advanced · Advanced editor and conditional branches", () => {
     expect(calls).toHaveBeenCalledWith("workflow_targets", expect.objectContaining({ paths: [path] }));
   });
 
+  it("pins only the JPEG for a nested width check when a locked file goes straight to Skip", async () => {
+    const jpg = "C:\\Photo.jpg", locked = "C:\\Locked.txt";
+    const type = createNode("condition", { fact: "type", operator: "=", value: "jpg" });
+    const size = createNode("condition", { fact: "width", operator: ">", value: "20" });
+    const graph = linear([createNode("input"), type, size, destination("Large")]);
+    for (const condition of [type, size]) {
+      const skip = createNode("skip");
+      graph.nodes.push(skip);
+      graph.edges.find(e => e.from === condition.id)!.port = "true";
+      graph.edges.push({ from: condition.id, to: skip.id, port: "false" });
+    }
+    const mock = calls.getMockImplementation()!;
+    calls.mockImplementation(async (cmd, args) => {
+      if (cmd === "queue_sources") return queueSources(args).map(s => s.Ok.path === locked ? { Err: "Locked" } : s);
+      if (cmd === "workflow_facts") return [{ width }];
+      if (cmd === "workflow_step" && (args?.step as { kind: string }).kind === "condition")
+        return { facts: { type: "jpg", width } };
+      return mock(cmd, args);
+    });
+    const preview = await previewRun(graph, [locked, jpg]);
+    expect(preview.items.map(i => [i.path, i.skipped])).toEqual([[locked, true], [jpg, false]]);
+    expect(calls.mock.calls.filter(([cmd]) => cmd === "queue_sources")).toEqual([["queue_sources", { paths: [jpg] }]]);
+    expect(calls).toHaveBeenCalledWith("workflow_facts", { sources: [queueSources({ paths: [jpg] })[0].Ok], fact: "width" });
+    const [id] = runWorkflow(preview);
+    await settled(id);
+    expect(jobs(id).map(j => [j.path, j.state])).toEqual([[jpg, "Completed"]]);
+  });
+
   it("validates media connections, fixed ranges and offline prerequisites", async () => {
     const issues = (...nodes: NodeSpec[]) => validate(linear([createNode("input"), ...nodes, destination("Out")]));
     expect(issues(createNode("trim", { start: "3", end: "2" }))).not.toEqual([]);

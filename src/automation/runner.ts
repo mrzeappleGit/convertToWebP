@@ -213,7 +213,13 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
   const kits = new Map(resources?.brands.map(kit => [kit.id, kit]));
   if (approved && (files.length !== 1 || files[0] !== approved.stamp.path)) throw Error("Watch input changed.");
   const facts = new Map<string, FileFacts>();
-  let pinned: SourceStamp[] | undefined;
+  const pinned = new Map<string, SourceStamp>();
+  if (approved) pinned.set(approved.stamp.path, approved.stamp);
+  async function pin(paths: string[]) {
+    for (const stamp of await approve(paths.filter(path => !pinned.has(path)))) {
+      pinned.set(stamp.path, stamp);
+    }
+  }
   const branches = [];
   for (const route of routes(snapshot)) {
     let inputs = files.filter(path => possible(route, path));
@@ -233,13 +239,12 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
       }
       // Pin before inspecting any bytes. The same stamps accompany the
       // resulting jobs, even when later branches add logo dependencies.
-      if (!pinned) {
-        pinned = approved ? [approved.stamp] : await approve(files);
-        for (const stamp of pinned) facts.set(stamp.path, { bytes: Number(stamp.size) });
+      await pin(inputs);
+      for (const path of inputs) {
+        if (!facts.has(path)) facts.set(path, { bytes: Number(pinned.get(path)!.size) });
       }
-      const needed = new Set(inputs.filter(path => facts.get(path)?.[fact] == null));
-      if (needed.size) {
-        const sources = pinned.filter(s => needed.has(s.path));
+      const sources = inputs.filter(path => facts.get(path)?.[fact] == null).map(path => pinned.get(path)!);
+      if (sources.length) {
         const measured = await invoke<FileFacts[]>("workflow_facts", { sources, fact });
         if (measured?.length !== sources.length) throw Error("The input's " + fact + " is unavailable.");
         sources.forEach((s, index) => facts.set(s.path, measured[index]));
@@ -268,10 +273,8 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
   // unsupported item in a mixed folder. Pin every potential worker input.
   const active = new Set(branches.flatMap(({ route, inputs, estimate }) =>
     route.nodes.at(-1)!.kind === "skip" && !estimate ? [] : inputs));
-  const sources = pinned ? files : files.filter(path => active.has(path));
-  const unique = [...new Set([...sources, ...brands.flatMap(kit => kit.logo ? [kit.logo.path] : [])])];
-  if (approved) pinned = [approved.stamp];
-  const stamps = watch?.sample ? [] : pinned ? [...pinned, ...await approve(unique.slice(files.length))] : await approve(unique);
+  for (const kit of brands) if (kit.logo) active.add(kit.logo.path);
+  if (!watch?.sample) await pin([...active]);
   const specs: JobSpec[] = [];
   const items: PreviewItem[] = [];
   const reserved: Target[] = [];
@@ -292,7 +295,7 @@ export async function previewRun(graph: Graph, paths: string[], label = "Workflo
       const skipped = terminal.kind === "skip" && !estimate;
       items.push({ path, target: target?.target ?? "Skip", branch, skipped, estimate: estimate || undefined });
       if (skipped || watch?.sample) continue;
-      const sources = stamps.filter(s => s.path === path || dependencies.includes(s.path));
+      const sources = [...new Set([path, ...dependencies])].map(name => pinned.get(name)!);
       const sharedSteps = forks.map(n => key(path, n));
       specs.push({ label, branch, path, dependencies, sources, target: target?.target ?? "Skip", tool, sharedSteps,
         settings: { steps, route, ...resources, target, sources } satisfies Plan, execute, output });

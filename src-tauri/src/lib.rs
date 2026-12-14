@@ -492,6 +492,18 @@ fn format_bytes(bytes: u64) -> String {
 
 // ── File renaming ────────────────────────────────────────────────
 
+#[derive(Clone, Copy, Deserialize)]
+pub(crate) enum RenameCase {
+    #[serde(rename = "original", alias = "")]
+    Original,
+    #[serde(rename = "lowercase", alias = "lower")]
+    Lower,
+    #[serde(rename = "UPPERCASE", alias = "upper")]
+    Upper,
+    #[serde(rename = "Title Case", alias = "title")]
+    Title,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RenameArgs {
@@ -500,7 +512,7 @@ struct RenameArgs {
     prefix: String,
     suffix: String,
     slug: bool,
-    case_mode: String,
+    case_mode: RenameCase,
 }
 
 #[derive(Serialize)]
@@ -534,16 +546,62 @@ fn execute_rename(args: RenameArgs) -> Result<RenameResult, String> {
     let mut modified = 0u32;
     let mut errors = 0u32;
     for p in &files {
-        let original = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-        let renamed = compute_new_name(&original, &args);
+        let Some(original) = p.file_name().and_then(|s| s.to_str()) else {
+            errors += 1;
+            continue;
+        };
+        let renamed = compute_new_name(original, &args);
         if original != renamed {
-            match fs::rename(p, p.with_file_name(&renamed)) {
-                Ok(_) => modified += 1,
-                Err(_) => errors += 1,
+            if safe_filename(&renamed) && rename_noreplace(p, &p.with_file_name(&renamed)).is_ok() {
+                modified += 1;
+            } else {
+                errors += 1;
             }
         }
     }
     Ok(RenameResult { modified, errors, total: files.len() as u32 })
+}
+
+// Validate with Windows rules even on Unix. In particular, never pass a
+// prefix, path separator or alternate stream to Path::with_file_name.
+fn safe_filename(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
+    !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && name.encode_utf16().count() <= 255
+        && !name.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+        && !matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        && !((base.starts_with("LPT") || base.starts_with("COM"))
+            && base.chars().count() == 4
+            && base.ends_with(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³']))
+}
+
+// Let the filesystem distinguish case-only renames from collisions without
+// a check-then-rename race. std::fs::rename enables replacement.
+#[cfg(windows)]
+fn rename_noreplace(source: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (source, target) = (wide(source), wide(target));
+    // SAFETY: both buffers are NUL-terminated and live through the call.
+    if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn rename_noreplace(source: &Path, target: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, source, CWD, target, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn rename_noreplace(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::hard_link(source, target)?;
+    fs::remove_file(source)
 }
 
 fn gather_rename_files(folder: &str, single: &str) -> Result<Vec<PathBuf>, String> {
@@ -579,17 +637,17 @@ fn compute_new_name(filename: &str, args: &RenameArgs) -> String {
         name = re2.replace_all(&name, "-").to_string();
         name = re3.replace_all(&name, "").to_string();
     }
-    name = match args.case_mode.as_str() {
-        "lower" => name.to_lowercase(),
-        "upper" => name.to_uppercase(),
-        "title" => name.replace('-', " ").split_whitespace().map(|w| {
+    name = match args.case_mode {
+        RenameCase::Lower => name.to_lowercase(),
+        RenameCase::Upper => name.to_uppercase(),
+        RenameCase::Title => name.replace('-', " ").split_whitespace().map(|w| {
             let mut c = w.chars();
             match c.next() {
                 None => String::new(),
                 Some(f) => f.to_uppercase().to_string() + &c.as_str().to_lowercase(),
             }
         }).collect::<Vec<_>>().join("-"),
-        _ => if args.slug { name.to_lowercase() } else { name },
+        RenameCase::Original => if args.slug { name.to_lowercase() } else { name },
     };
     if !args.prefix.is_empty() { name = format!("{}{}", args.prefix, name); }
     if !args.suffix.is_empty() { name = format!("{}{}", name, args.suffix); }
@@ -1338,6 +1396,76 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rename_args(path: &Path, case_mode: &str) -> RenameArgs {
+        RenameArgs {
+            folder_path: String::new(),
+            single_file_path: path.to_str().unwrap().into(),
+            prefix: String::new(),
+            suffix: String::new(),
+            slug: false,
+            case_mode: serde_json::from_value(serde_json::json!(case_mode)).unwrap(),
+        }
+    }
+
+    #[test]
+    fn rename_previews_and_applies_preset_cases_and_aliases() {
+        for (mode, expected) in [
+            ("original", "My PHOTO.JPG"),
+            ("lowercase", "my photo.JPG"), ("lower", "my photo.JPG"),
+            ("UPPERCASE", "MY PHOTO.JPG"), ("upper", "MY PHOTO.JPG"),
+            ("Title Case", "My-Photo.JPG"), ("title", "My-Photo.JPG"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("My PHOTO.JPG");
+            fs::write(&path, b"photo").unwrap();
+            let item = preview_rename(rename_args(&path, mode)).unwrap().remove(0);
+            assert_eq!(item.renamed, expected, "{mode}");
+            let result = execute_rename(rename_args(&path, mode)).unwrap();
+            assert_eq!((result.modified, result.errors), (u32::from(item.changed), 0), "{mode}");
+            let actual = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+            assert_eq!(actual.file_name(), expected, "{mode}");
+            assert_eq!(fs::read(actual.path()).unwrap(), b"photo");
+        }
+    }
+
+    #[test]
+    fn rename_does_not_replace_an_existing_target_in_a_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["Foo Bar.jpg", "Foo-Bar.jpg", "New Photo.jpg"];
+        for name in paths {
+            fs::write(dir.path().join(name), name).unwrap();
+        }
+        let mut args = rename_args(Path::new(""), "title");
+        args.folder_path = dir.path().to_str().unwrap().into();
+        let result = execute_rename(args).unwrap();
+        assert_eq!((result.total, result.modified, result.errors), (3, 1, 1));
+        for name in &paths[..2] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), *name);
+        }
+        assert_eq!(fs::read_to_string(dir.path().join("New-Photo.jpg")).unwrap(), paths[2]);
+    }
+
+    #[test]
+    fn rename_rejects_unsafe_filenames() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("nested");
+        fs::create_dir(&folder).unwrap();
+        let source = folder.join("abc");
+        fs::write(&source, b"input").unwrap();
+        for (prefix, suffix) in [
+            ("../", ""), ("..\\", ""), ("C:", ""), ("CON.", ""), ("", ":stream"),
+            ("", "/out"), ("", "\\"), ("", "."), ("", " "), ("bad\n", ""),
+        ] {
+            let mut args = rename_args(&source, "original");
+            args.prefix = prefix.into();
+            args.suffix = suffix.into();
+            let result = execute_rename(args).unwrap();
+            assert_eq!((result.modified, result.errors), (0, 1), "{prefix:?} {suffix:?}");
+            assert_eq!(fs::read(&source).unwrap(), b"input");
+        }
+        assert!(!dir.path().join("abc").exists());
+    }
 
     fn test_folder(name: &str) -> PathBuf {
         use std::time::{SystemTime, UNIX_EPOCH};

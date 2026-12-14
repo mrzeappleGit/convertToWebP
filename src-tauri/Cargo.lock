@@ -130,6 +130,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rten",
  "rten-tensor",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
