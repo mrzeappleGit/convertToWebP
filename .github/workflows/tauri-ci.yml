@@ -162,10 +162,17 @@ jobs:
           $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
           npm run tauri build -- --no-bundle
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          mv src-tauri/target/release/app.exe src-tauri/target/release/CipherLoom.exe
-          Copy-Item resources/FFmpeg-*.txt src-tauri/target/release/resources/
-          foreach ($file in 'ffmpeg.exe', 'cjpegli.exe') {
-            if (!(Test-Path "src-tauri/target/release/resources/$file" -PathType Leaf)) { throw "Missing $file" }
+          Move-Item -LiteralPath src-tauri/target/release/app.exe -Destination src-tauri/target/release/CipherLoom.exe
+
+      # A --no-bundle build does not stage the portable ZIP's resources.
+      - name: Stage Windows portable resources
+        if: matrix.platform == 'windows-latest'
+        run: |
+          $destination = New-Item -ItemType Directory -Force -Path src-tauri/target/release/resources
+          foreach ($file in 'ffmpeg.exe', 'cjpegli.exe', 'FFmpeg-LICENSE.txt', 'FFmpeg-README.txt') {
+            $source = Get-Item -LiteralPath "resources/$file" -ErrorAction Stop
+            if ($source.Length -eq 0) { throw "Empty resource: $file" }
+            Copy-Item -LiteralPath $source.FullName -Destination $destination.FullName -ErrorAction Stop
           }
 
       # Writes CipherLoom.exe.sig; the in-app updater refuses to install a release without it
