@@ -290,30 +290,42 @@ pub(crate) async fn watch_prepare(
         if session.is_some() && approved.as_ref() != Some(&trees) {
             return Err("Watch folders changed. Preview again.".into());
         }
-        let scan = Scan::baseline(trees.clone(), types)?;
-        let count = scan.names.len();
-        let mut current = registry().lock().unwrap();
-        trees.check()?;
-        for (other, entry) in current.iter() {
-            if other != &id {
-                entry.trees.check()?;
-                trees.compatible(&entry.trees)?;
-            }
-        }
-        if let Some(session) = session {
-            current.insert(
-                id,
-                Entry {
-                    session,
-                    trees: trees.clone(),
-                    scan: Arc::new(Mutex::new(scan)),
-                },
-            );
-        }
-        Ok(Preview { trees, count })
+        register(id, session, trees, types, || registry().lock().unwrap())
     })
     .await
     .map_err(error)?
+}
+
+fn register<'a>(
+    id: String,
+    session: Option<String>,
+    trees: Trees,
+    types: Vec<String>,
+    lock: impl FnOnce() -> MutexGuard<'a, Registry>,
+) -> Result<Preview> {
+    // A queued job from a stopped watch may still publish here. Hold
+    // its publication lock across both the final baseline and insertion.
+    let mut current = lock();
+    let scan = Scan::baseline(trees.clone(), types)?;
+    let count = scan.names.len();
+    trees.check()?;
+    for (other, entry) in current.iter() {
+        if other != &id {
+            entry.trees.check()?;
+            trees.compatible(&entry.trees)?;
+        }
+    }
+    if let Some(session) = session {
+        current.insert(
+            id,
+            Entry {
+                session,
+                trees: trees.clone(),
+                scan: Arc::new(Mutex::new(scan)),
+            },
+        );
+    }
+    Ok(Preview { trees, count })
 }
 
 #[tauri::command]
@@ -354,6 +366,34 @@ mod tests {
         let dir = base.join(name);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn watch_includes_output_published_immediately_before_activation() {
+        let root = tempdir().unwrap();
+        let input = folder(root.path(), "in");
+        let output = folder(root.path(), "out");
+        let trees = Trees::resolve(&input, &[output]).unwrap();
+        let active = Mutex::new(Registry::new());
+        let preview = register(
+            "new".into(),
+            Some("session".into()),
+            trees,
+            vec!["png".into()],
+            || {
+                // A queued job from a stopped watch finishes just before the
+                // activating watch acquires the publication lock.
+                let file = tempfile::NamedTempFile::new_in(&input).unwrap();
+                crate::exports::publish(file, &input.join("previous.png")).unwrap();
+                active.lock().unwrap()
+            },
+        )
+        .unwrap();
+        assert_eq!(preview.count, 1);
+        let active = active.lock().unwrap();
+        let mut scan = active["new"].scan.lock().unwrap();
+        assert!(scan.poll().unwrap().is_empty());
+        assert!(scan.poll().unwrap().is_empty());
     }
 
     #[test]

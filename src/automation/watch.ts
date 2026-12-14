@@ -10,7 +10,10 @@ export type WatchPreview = Approval & { id: string; count: number; items: RunPre
 type Arrival = { stamp: SourceStamp; replacement: boolean };
 type Skip = { stamp: SourceStamp; reason: string };
 type Watch = Approval & { id: string; paused: boolean; reason: string; skips: Skip[] };
-type Session = { watch: Watch; token: string; timer?: number; lastCheck: number; unsubscribe?: () => void };
+type Session = {
+  watch: Watch; token: string; timer?: number; lastCheck: number; unsubscribe?: () => void;
+  pending: Set<SourceStamp>; submitting?: boolean; scan?: Promise<Arrival[]>;
+};
 
 const approvals = new WeakMap<WatchPreview, string>();
 const sessions = new Map<string, Session>();
@@ -94,9 +97,20 @@ async function stop(session: Session) {
 async function pause(watch: Watch, reason: string) {
   const epoch = generation;
   const session = sessions.get(watch.id);
-  const paused = { ...watch, paused: true, reason };
+  const scan = session?.scan;
+  const interrupted = (stamps: SourceStamp[]) => {
+    const paths = new Set(stamps.map(s => s.path));
+    return [...stamps.map(stamp => ({ stamp, reason })), ...watch.skips.filter(s => !paths.has(s.stamp.path))];
+  };
+  const paused = { ...watch, paused: true, reason, skips: interrupted([...session?.pending ?? []]) };
   const saving = (async () => {
     if (session) await stop(session);
+    // A poll already in flight can return its consumed names after stop.
+    if (scan) {
+      const arrivals = await scan.catch(() => []);
+      paused.skips = interrupted(arrivals.map(event => event.stamp));
+      if (epoch === generation) update(paused);
+    }
     await persist(paused);
   })();
   pausing.set(watch.id, saving);
@@ -127,22 +141,36 @@ async function enqueue(session: Session, stamp: SourceStamp) {
     sample: false, trees: watch.trees, brands: watch.brands, fonts: watch.fonts, stamp,
   });
   if (!current(session)) return;
-  const runs = runWorkflow(preview, error => failed(session, "Check the failed job in Queue. " + error));
+  // submit() notifies capacity listeners synchronously. Finish accounting
+  // for this arrival before pausing on its own successful submission.
+  session.submitting = true;
+  let runs: string[];
+  try { runs = runWorkflow(preview, error => failed(session, "Check the failed job in Queue. " + error)); }
+  finally { session.submitting = false; }
+  session.pending.delete(stamp);
   if (!current(session)) return;
   if (!runs.length) skip(session, stamp, "Skipped by workflow");
   else if (watch.skips.some(item => item.stamp.path === stamp.path)) {
     watch.skips = watch.skips.filter(item => item.stamp.path !== stamp.path);
     update(watch);
   }
+  if (getQueue().pending >= pendingLimit) failed(session, full);
 }
 
 async function poll(session: Session) {
   const { watch, token } = session;
   try {
     capacity();
-    const arrivals = await invoke<Arrival[]>("watch_poll", { id: watch.id, session: token });
+    session.scan = invoke<Arrival[]>("watch_poll", { id: watch.id, session: token });
+    const arrivals = await session.scan;
+    session.scan = undefined;
     if (!current(session)) return;
-    for (const event of arrivals) if (event.replacement) skip(session, event.stamp, "Name already seen");
+    // Native polling has already consumed these names. Preserve each
+    // unsubmitted stamp for explicit approval if any async step is interrupted.
+    for (const event of arrivals) {
+      if (event.replacement) skip(session, event.stamp, "Name already seen");
+      else session.pending.add(event.stamp);
+    }
     if (arrivals.length || Date.now() - session.lastCheck > 15000) {
       await assets(watch);
       session.lastCheck = Date.now();
@@ -169,7 +197,7 @@ async function activate(watch: Watch, startup = false) {
   if (!startup) await examples(graph, types, watch.name, watch);
   if (epoch !== generation) return;
   const old = sessions.get(id);
-  const session: Session = { watch, token: crypto.randomUUID(), lastCheck: Date.now() };
+  const session: Session = { watch, token: crypto.randomUUID(), lastCheck: Date.now(), pending: new Set() };
   await invoke("watch_prepare", { id, session: session.token, input, outputs: folders(graph), types, approved: trees });
   if (old) await stop(old);
   try {
@@ -177,7 +205,7 @@ async function activate(watch: Watch, startup = false) {
     if (epoch !== generation) return await stop(session);
     sessions.set(id, session);
     session.unsubscribe = subscribeQueue(() => {
-      if (getQueue().pending >= pendingLimit) failed(session, full);
+      if (!session.submitting && getQueue().pending >= pendingLimit) failed(session, full);
     });
     update(watch);
     schedule(session);
@@ -197,6 +225,7 @@ export async function enableWatch(preview: WatchPreview): Promise<string> {
 }
 
 export async function pauseWatch(id: string, paused: boolean): Promise<void> {
+  if (!paused) await pausing.get(id);
   const watch = watches.find(w => w.id === id);
   if (!watch) throw Error("Watch unavailable.");
   if (paused) return pause(watch, "Paused by you.");

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "../invoke";
 import { createNode } from "../automation/actions";
 import { linear } from "../automation/graph";
-import { cancelAll, getQueue, pauseQueue, pendingLimit, submit } from "../automation/queue";
+import { cancelAll, cancelRun, getQueue, pauseQueue, pendingLimit, submit } from "../automation/queue";
 import { WatchFolders } from "../automation/WatchFolders";
 import { enableWatch, getWatches, pauseWatch, previewWatch, runReplacement, startWatches, stopWatches } from "../automation/watch";
 import { SessionProvider } from "../workspace/SessionProvider";
@@ -177,16 +177,81 @@ describe("Watch Folders", () => {
     vi.useFakeTimers();
     const id = await enableWatch(await previewWatch(draft));
     missing = true;
-    events.push(event("fresh.png"));
+    events.push(event("fresh.png"), event("next.png"));
     await advance();
     expect(getWatches()[0]).toMatchObject({ paused: true, reason: expect.stringMatching(/logo/i) });
+    expect(getWatches()[0].skips.map(s => s.stamp.path)).toEqual([input + "\\fresh.png", input + "\\next.png"]);
+    expect(getWatches()[0].skips.every(s => /logo/i.test(s.reason))).toBe(true);
     missing = false;
     await pauseWatch(id, false);
+    await advance();
+    expect(getWatches()[0].skips).toHaveLength(2);
+    await runReplacement(id, getWatches()[0].skips[0].stamp);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getWatches()[0].skips.map(s => s.stamp.path)).toEqual([input + "\\next.png"]);
     pauseQueue(true);
     submit(Array.from({ length: pendingLimit }, (_, index) => ({
       path: String(index), target: "out", tool: "converter", label: "batch", settings: {}, execute: async () => {},
     })));
     expect(getWatches()[0]).toMatchObject({ paused: true, reason: expect.stringMatching(/queue/i) });
     await advance();
+  });
+
+  it("offers only unsubmitted files when the last queue slot fills mid-poll or during a manual run", async () => {
+    vi.useFakeTimers();
+    const original = calls.getMockImplementation()!;
+    const plain = linear([createNode("input"), createNode("export", { folder })]);
+    calls.mockImplementation(async (cmd, args) => cmd === "list_records" && args?.kind === "workflows"
+      ? [{ id: plain.id, version: 1, value: { name: "Copy", graph: plain } }] : original(cmd, args));
+    const id = await enableWatch(await previewWatch({ ...draft, workflow: plain.id }));
+    const reserve = () => submit(Array.from({ length: pendingLimit - 1 }, (_, index) => ({
+      path: String(index), target: "out", tool: "converter", label: "batch", settings: {}, execute: async () => {},
+    })));
+    pauseQueue(true);
+    const first = reserve();
+    events.push(event("submitted.png"), event("second.png"), event("third.png"));
+    await advance();
+    expect(getQueue().pending).toBe(pendingLimit);
+    expect(getWatches()[0].paused).toBe(true);
+    expect(getWatches()[0].skips.map(s => s.stamp.path)).toEqual([input + "\\second.png", input + "\\third.png"]);
+    expect(getWatches()[0].skips.every(s => /queue/i.test(s.reason))).toBe(true);
+    expect(JSON.stringify(records.get(id))).not.toContain("second.png");
+    await cancelRun(first.id);
+    pauseQueue(false);
+    await vi.advanceTimersByTimeAsync(0);
+    await pauseWatch(id, false);
+    await advance();
+    expect(getQueue().pending).toBe(0);
+    pauseQueue(true);
+    const second = reserve();
+    await runReplacement(id, getWatches()[0].skips[0].stamp);
+    expect(getWatches()[0].paused).toBe(true);
+    expect(getWatches()[0].skips.map(s => s.stamp.path)).toEqual([input + "\\third.png"]);
+    await cancelRun(second.id);
+    pauseQueue(false);
+    await pauseWatch(id, false);
+    await runReplacement(id, getWatches()[0].skips[0].stamp);
+    await advance();
+    expect(getWatches()[0].skips).toEqual([]);
+    expect(calls.mock.calls.filter(([cmd]) => cmd === "workflow_step").map(([, args]) => args?.path))
+      .toEqual(["submitted.png", "second.png", "third.png"].map(name => input + "\\" + name));
+  });
+
+  it("keeps a native poll result that arrives while pausing", async () => {
+    vi.useFakeTimers();
+    const id = await enableWatch(await previewWatch(draft));
+    const original = calls.getMockImplementation()!;
+    let release!: () => void;
+    calls.mockImplementation(async (cmd, args) => {
+      if (cmd !== "watch_poll") return original(cmd, args);
+      await new Promise<void>(resolve => { release = resolve; });
+      return [event("interrupted.png")];
+    });
+    await advance();
+    const pausing = pauseWatch(id, true);
+    release();
+    await pausing;
+    expect(getWatches()[0].skips.map(s => s.stamp.path)).toEqual([input + "\\interrupted.png"]);
+    expect(calls.mock.calls.some(([cmd]) => cmd === "workflow_step")).toBe(false);
   });
 });
