@@ -43,7 +43,17 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(19);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(20);
+  });
+
+  it("opens Diff Checker from Developer with two empty drafts", async () => {
+    render(<App />);
+    click("Developer");
+    click("Diff Checker");
+    expect(await screen.findByRole("heading", { name: "Diff Checker" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Left text" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Right text" })).toHaveValue("");
+    expect(button("Compare")).toBeDisabled();
   });
 
   it("opens the Code Formatter from Developer without starting a job", async () => {

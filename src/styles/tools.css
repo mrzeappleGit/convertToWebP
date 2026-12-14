@@ -43,6 +43,30 @@
   line-height: 1.5;
 }
 
+.diff-view {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  max-height: 50vh;
+  overflow: auto;
+  user-select: text;
+}
+
+.diff-view .tool-grid { gap: 0 1px; border-bottom: 1px solid var(--border); }
+.diff-view [aria-current] { outline: 2px solid var(--primary); outline-offset: -2px; }
+.diff-view [data-side] {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr);
+  gap: 6px;
+  padding: 3px 8px;
+  white-space: pre-wrap;
+}
+.diff-view [data-side="left"] { --edit-color: var(--error); }
+.diff-view [data-side="right"] { --edit-color: var(--primary); }
+.diff-view [data-edit="true"] { background: color-mix(in srgb, var(--edit-color) 10%, transparent); }
+.diff-view mark { color: inherit; background: color-mix(in srgb, var(--edit-color) 32%, transparent); }
+.diff-view .tool-note { user-select: none; }
+
 #pane-json textarea {
   height: clamp(180px, 38vh, 520px);
 }

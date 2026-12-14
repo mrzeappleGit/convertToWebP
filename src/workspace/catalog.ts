@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "svg" | "palette" | "gradient" | "contrast" | "renamer" | "pdf" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -23,6 +23,7 @@ export interface Input {
 export const images = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp"];
 export const videos = ["mp4", "webm", "avi", "mkv", "mov", "flv", "wmv"];
 export const codeExtensions = ["html", "htm", "css", "js", "mjs", "cjs", "sql"];
+export const diffExtensions = ["txt", "md", "markdown", "csv", "json", ...codeExtensions, "ts", "tsx", "jsx", "py", "rs"];
 const imageFolder = "image folder";
 
 export const tools: Tool[] = [
@@ -144,6 +145,13 @@ export const tools: Tool[] = [
     keywords: ["beautify", "indent", "syntax", "compact", "SQLite"],
     accepts: codeExtensions,
     load: () => import("../components/CodeFormatter").then(m => ({ default: m.CodeFormatter })),
+  },
+  {
+    id: "diff", name: "Diff Checker", category: "Developer", icon: "±",
+    purpose: "Compare two text files or drafts line by line.",
+    keywords: ["changes", "whitespace", "code", "markdown", "differences"],
+    accepts: diffExtensions,
+    load: () => import("../components/DiffChecker").then(m => ({ default: m.DiffChecker })),
   },
   {
     id: "base64", name: "Base64 Encoder", category: "Developer", icon: "64",
