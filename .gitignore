@@ -36,5 +36,9 @@ Thumbs.db
 # Test coverage
 coverage/
 
-# Claude
-.claude/
+# Claude: share the project setup, keep personal settings and worktrees private
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
+!.claude/skills/
+.playwright-mcp/
