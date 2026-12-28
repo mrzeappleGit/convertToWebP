@@ -1133,6 +1133,7 @@ fn verify_update_signature(data: &[u8], sig_b64: &str, pubkey_b64: &str) -> Resu
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updates::remember_location();
     tauri::Builder::default()
         .manage(updates::DownloadState::default())
         .on_page_load(|_, page| {

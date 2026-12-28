@@ -4,11 +4,12 @@ use super::{
 use futures_util::StreamExt;
 use serde::Serialize;
 use std::{
+    ffi::OsStr,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 use tauri::Emitter;
@@ -23,9 +24,31 @@ const ASSET: &str = if cfg!(windows) {
     "CipherLoom-linux-x64.AppImage"
 };
 
-/// What an update replaces: the exe, the whole .app, or the AppImage file.
-/// None for a copy that can't replace itself, such as a deb or rpm install.
+/// Passed to the new version with the name of the copy it replaced.
+const UPDATED_FROM: &str = "--updated-from";
+
+static ORIGINAL: OnceLock<Option<String>> = OnceLock::new();
+
+fn identity(path: &Path) -> Option<String> {
+    let file = fs::File::open(path).ok()?;
+    crate::queue::identity(&file).ok().map(|(id, _)| id)
+}
+
+/// Call at startup, while the path this app was opened from still leads to it.
+pub fn remember_location() {
+    ORIGINAL.get_or_init(|| identity(&location()?));
+}
+
+/// What an update replaces. None for a copy that can't replace itself, or one
+/// that was moved while running, as something else may have taken its place.
 fn installed() -> Option<PathBuf> {
+    let path = location()?;
+    let original = ORIGINAL.get()?.as_deref()?;
+    (identity(&path)? == original).then_some(path)
+}
+
+/// The exe, the whole .app, or the AppImage file. None for a deb or rpm install.
+fn location() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     if cfg!(windows) {
         Some(exe)
@@ -280,16 +303,16 @@ fn remove(path: &Path) -> io::Result<()> {
 fn replace_and_launch(
     current: &Path,
     install: impl FnOnce(&Path) -> io::Result<()>,
-    launch: impl FnOnce(&Path) -> io::Result<()>,
+    launch: impl FnOnce(&Path, &OsStr) -> io::Result<()>,
 ) -> Result<(), String> {
-    let mut backup = current.as_os_str().to_owned();
-    backup.push(format!(".{CURRENT_VERSION}.{}.bak", std::process::id()));
-    let backup = PathBuf::from(backup);
+    let mut name = current.file_name().ok_or("Cannot locate CipherLoom")?.to_owned();
+    name.push(format!(".{CURRENT_VERSION}.{}.bak", std::process::id()));
+    let backup = current.with_file_name(&name);
     move_image(current, &backup)
         .map_err(|e| format!("Cannot back up CipherLoom. Check folder permissions. {e}"))?;
     let failed = match install(current) {
         Err(error) => error,
-        Ok(()) => match launch(current) {
+        Ok(()) => match launch(current, &name) {
             Ok(()) => return Ok(()),
             Err(error) => {
                 remove(current).map_err(|e| {
@@ -309,26 +332,27 @@ fn replace_and_launch(
     ))
 }
 
-/// Deletes the copies that updates of `current` moved aside.
-fn remove_backups(current: &Path) -> Option<()> {
-    let prefix = format!("{}.", current.file_name()?.to_str()?);
-    for entry in fs::read_dir(current.parent()?).ok()?.flatten() {
-        let name = entry.file_name();
-        let backup = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(".bak")?.rsplit_once('.'));
-        if backup.is_some_and(|(tag, pid)| version(tag).is_some() && pid.parse::<u32>().is_ok()) {
-            remove(&entry.path()).ok();
-        }
-    }
-    Some(())
+/// Deletes the copy that an update of `current` moved aside, and nothing with any other name.
+fn remove_backup(current: &Path, backup: &str) -> Option<()> {
+    let (tag, pid) = backup
+        .strip_prefix(current.file_name()?.to_str()?)?
+        .strip_prefix('.')?
+        .strip_suffix(".bak")?
+        .rsplit_once('.')?;
+    version(tag)?;
+    pid.parse::<u32>().ok()?;
+    remove(&current.with_file_name(backup)).ok()
 }
 
 /// Called once the window has loaded, which shows that this version works.
 /// Windows keeps its backups.
 pub fn started() {
-    if !cfg!(windows) {
-        std::thread::spawn(|| remove_backups(&installed()?));
+    if cfg!(windows) {
+        return;
+    }
+    let mut args = std::env::args_os().skip_while(|arg| arg != UPDATED_FROM).skip(1);
+    if let Some(backup) = args.next() {
+        std::thread::spawn(move || remove_backup(&installed()?, backup.to_str()?));
     }
 }
 
@@ -357,7 +381,10 @@ fn install_update(current: &Path, staged: tempfile::TempPath) -> Result<(), Stri
             current,
             |app| rename_noreplace(&update, app),
             // -n starts the new copy while this one is still closing.
-            |app| run(Command::new("/usr/bin/open").arg("-n").arg(app)),
+            |app, backup| {
+                run(Command::new("/usr/bin/open").arg("-n").arg(app)
+                    .arg("--args").arg(UPDATED_FROM).arg(backup))
+            },
         );
     }
     if cfg!(target_os = "linux") {
@@ -369,8 +396,9 @@ fn install_update(current: &Path, staged: tempfile::TempPath) -> Result<(), Stri
     replace_and_launch(
         current,
         |app| staged.persist_noclobber(app).map_err(|e| e.error),
-        |app| {
+        |app, backup| {
             let mut command = Command::new(app);
+            command.arg(UPDATED_FROM).arg(backup);
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
@@ -471,7 +499,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(dir.join("started").exists());
-        let result = replace_and_launch(&running, persist(staged), |exe| {
+        let result = replace_and_launch(&running, persist(staged), |exe, _| {
             let status = Command::new(exe)
                 .args([
                     "--exact",
@@ -539,7 +567,7 @@ mod tests {
                 .unwrap()
                 .into_temp_path();
             fs::write(&stage, b"new").unwrap();
-            let result = replace_and_launch(&current, persist(stage), |exe| {
+            let result = replace_and_launch(&current, persist(stage), |exe, _| {
                 assert_eq!(fs::read(exe).unwrap(), b"new");
                 if fail {
                     Err(io::Error::other("test"))
@@ -558,20 +586,28 @@ mod tests {
             entries.map(|e| e.file_name().into_string().unwrap()).collect::<Vec<_>>()
         };
         let backup = names().into_iter().find(|name| name.ends_with(".bak")).unwrap();
-        assert_eq!(fs::read(dir.path().join(backup)).unwrap(), b"original");
+        assert_eq!(fs::read(dir.path().join(&backup)).unwrap(), b"original");
 
-        // The next start clears the backup, and nothing that only looks like one.
-        let app = "My App & 100%.exe";
-        let others = [format!("{app}.bak"), format!("{app}.notes.1.bak"), "Other.exe.3.1.0.1.bak".into()];
-        for name in &others {
-            fs::write(dir.path().join(name), b"").unwrap();
+        // Only the exact copy the update made can be cleared.
+        for name in ["My App & 100%.exe", "My App & 100%.exe.bak", "My App & 100%.exe.3.1.0.x.bak", "../Other.exe.3.1.0.1.bak"] {
+            assert!(remove_backup(&current, name).is_none(), "{name}");
         }
-        remove_backups(&current).unwrap();
-        let mut left = names();
-        let mut expected = [&[app.to_owned()], &others[..]].concat();
-        left.sort();
-        expected.sort();
-        assert_eq!(left, expected);
+        assert_eq!(names().len(), 2);
+        remove_backup(&current, &backup).unwrap();
+        assert_eq!(names(), ["My App & 100%.exe"]);
+    }
+
+    #[test]
+    fn updates_notice_another_file_in_the_old_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, moved) = (dir.path().join("C.AppImage"), dir.path().join("moved"));
+        fs::write(&path, b"running").unwrap();
+        let original = identity(&path);
+        assert!(original.is_some());
+        fs::rename(&path, &moved).unwrap();
+        fs::write(&path, b"unrelated").unwrap();
+        assert_ne!(identity(&path), original);
+        assert_eq!(identity(&moved), original);
     }
 
     #[test]
@@ -595,7 +631,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let started = dir.path().join("started");
-        let script = format!("#!/bin/sh\necho new > '{}'\n", started.display());
+        let script = format!("#!/bin/sh\nprintf '%s ' \"$@\" > '{0}.part'\nmv '{0}.part' '{0}'\n", started.display());
         let program = |path: &Path, text: &str| {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
@@ -642,7 +678,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(started.exists(), "The new version did not start");
-        remove_backups(&current).unwrap();
+        // The new version is told which copy to clear.
+        let args = fs::read_to_string(&started).unwrap();
+        let backup = args.trim_end().strip_prefix(&format!("{UPDATED_FROM} ")).unwrap();
+        remove_backup(&current, backup).unwrap();
         let left = fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.path());
         assert!(left.into_iter().all(|path| path == started || path == current));
     }
