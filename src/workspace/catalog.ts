@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "watermark" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "captions" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "comments" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "watermark" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "captions" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "comments" | "zip" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Audio" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -218,6 +218,13 @@ export const tools: Tool[] = [
     keywords: ["delete", "strip", "clean", "review", "replies", "annotations"],
     accepts: ["docx"],
     load: () => import("../components/WordComments").then(m => ({ default: m.WordComments })),
+  },
+  {
+    id: "zip", name: "Zip Editor", category: "Files & PDFs", icon: "🗂",
+    purpose: "Replace, remove or add files inside a zip.",
+    keywords: ["archive", "update", "headshots", "press", "folders", "photos"],
+    accepts: ["zip"],
+    load: () => import("../components/ZipEditor").then(m => ({ default: m.ZipEditor })),
   },
   {
     id: "text", name: "Text Formatter", category: "Text", icon: "Aa",

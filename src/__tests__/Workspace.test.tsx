@@ -43,7 +43,7 @@ describe("Workspace", () => {
     click("Home");
     expect(screen.getByText(/select the star/i)).toBeVisible();
     click("All tools");
-    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(33);
+    expect(screen.getAllByRole("button", { name: /^Favorite / })).toHaveLength(34);
   });
 
   it("opens Automatic Captions from Video without transcribing", async () => {

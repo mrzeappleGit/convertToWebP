@@ -23,7 +23,7 @@ const examples: Record<ToolId, Options | null> = {
   svg: { strokeWidth: 1.5 }, svgopt: { precision: 4 }, palette: { count: 6 }, picker: null,
   gradient: { kind: "radial" }, contrast: null,
   renamer: { prefix: "img-", suffix: "-thumb", slug: true, caseMode: "lowercase" },
-  pdf: { fmt: "JPEG" }, pdfkit: { reduce: false }, metadata: { allowReencode: false }, comments: null,
+  pdf: { fmt: "JPEG" }, pdfkit: { reduce: false }, metadata: { allowReencode: false }, comments: null, zip: null,
   text: { mode: "camelCase" }, json: { indent: "\t" }, code: { lang: "css", indent: "4" },
   diff: { ignoreSpace: true }, base64: { dataUrl: true }, qr: { correction: "M" },
 };

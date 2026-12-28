@@ -2,7 +2,7 @@
 
 ![CipherLoom](branding/CipherLoomBanner.png)
 
-A desktop toolkit for web developers, designers and content creators. Use 33 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Connect tools in [workflows](#automation), save presets and brand kits, or watch a folder for new files. Built with Tauri, React and Rust.
+A desktop toolkit for web developers, designers and content creators. Use 34 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Connect tools in [workflows](#automation), save presets and brand kits, or watch a folder for new files. Built with Tauri, React and Rust.
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -184,6 +184,12 @@ Open a photo up to 64 MiB or inspect an audio or video file. **Save cleaned copy
 ### Word Comment Remover
 
 Open a `.docx` file up to 64 MiB to see how many comments it has, then choose **Save copy without comments**. The copy drops comments, replies, commenter profiles and pictures used only in comments. Tracked changes stay, with their authors' names. The original file is never changed. Password-protected and digitally signed documents and older `.doc` files are unsupported.
+
+### Zip Editor
+
+Open a `.zip`, click through its folders or search every folder for a name, then choose **Replace**, **Remove**, **Add files** or **Add folder**. Replacing a file keeps its name in the zip, apart from the file type. Adding a file or folder that's already there replaces the files with the same names. Every change can be undone until you save.
+
+**Update zip** keeps the filename and moves the version from before beside it, marked "(previous)". **Save as new zip** leaves the opened zip alone. Files you don't touch are copied exactly, so photos never lose quality. Leftover system files such as `__MACOSX`, `.DS_Store` and `Thumbs.db` are left out, because they can hold a thumbnail of a photo you removed. Password-protected zips can't be edited.
 
 ### Image Comparison
 

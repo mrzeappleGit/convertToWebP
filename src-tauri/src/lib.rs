@@ -20,6 +20,7 @@ mod media;
 mod trim;
 mod audio_convert;
 mod updates;
+mod zipedit;
 use std::path::{Path, PathBuf};
 use std::fs;
 use std::process::Stdio;
@@ -1173,6 +1174,8 @@ pub fn run() {
             exports::read_document, exports::publish_document,
             metadata::inspect_metadata, metadata::clean_photo,
             docx::remove_comments,
+            zipedit::open_zip, zipedit::pick_files, zipedit::zip_additions,
+            zipedit::zip_thumbnail, zipedit::save_zip,
             assets::encode_raster, assets::decode_raster, assets::save_raster,
             assets::validate_raster_file, assets::prepare_comparison,
             library::save_record,
