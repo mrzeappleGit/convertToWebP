@@ -15,7 +15,9 @@ type Item = { name: string; size: number; index?: number; path?: string; removed
 type Saved = { path: string; previous: string | null };
 
 const LIMIT = 500;
-const extension = (name: string) => name.match(/\.([^./]+)$/)?.[1] ?? "";
+// A leading dot, as in .env, is part of the name.
+const TYPE = /(?<=[^/])\.([^./]+)$/;
+const extension = (name: string) => name.match(TYPE)?.[1] ?? "";
 const isImage = (name: string) => images.includes(extension(name).toLowerCase());
 const isFolder = (name: string) => name.endsWith("/");
 const parent = (name: string) => name.slice(0, name.replace(/\/$/, "").lastIndexOf("/") + 1);
@@ -65,7 +67,7 @@ export function ZipEditor() {
   const shownFiles = files.filter(item => visible(item.name)).sort((a, b) => order(a.name, b.name));
   const listed = shownFiles.slice(0, LIMIT);
 
-  const thumbKey = (item: Item) => item.path ?? `${source?.modified} ${item.index}`;
+  const thumbKey = (item: Item) => JSON.stringify(item.path ? [item.path, item.size] : [source, item.index]);
   const wanted = JSON.stringify(listed.filter(item => isImage(item.path ?? item.name))
     .map(item => [thumbKey(item), item.path ?? source?.path, item.path ? null : item.index]));
   // One at a time, because a print photo can take hundreds of megabytes to decode.
@@ -105,9 +107,17 @@ export function ZipEditor() {
   }
 
   const within = (name: string) => (item: Item) => item.name === name || (isFolder(name) && item.name.startsWith(name));
-  const remove = (name: string) => change(items.flatMap(item =>
-    within(name)(item) ? original(item).map(old => ({ ...old, removed: true })) : [item]));
-  const restore = (name: string) => change(items.flatMap(item => within(name)(item) ? original(item) : [item]));
+  /** Puts the original entries back, unless a newer file has since taken one of their names. */
+  function revert(name: string, removed: boolean) {
+    const next = items.flatMap(item => within(name)(item) ? original(item).map(old => ({ ...old, removed })) : [item]);
+    const names = new Set<string>();
+    for (const item of next) {
+      const key = item.name.toLowerCase();
+      if (names.has(key)) return setError(`Another file is now named ${label(item.name)}. Remove or undo that one first.`);
+      names.add(key);
+    }
+    change(next);
+  }
 
   function run(action: () => Promise<void>) {
     setError("");
@@ -132,7 +142,7 @@ export function ZipEditor() {
     // The name stays, so anything that points at it keeps working. Only the file type can change.
     const type = extension(file.name);
     const name = same(type, extension(item.name)) ? item.name
-      : item.name.replace(/\.[^./]+$/, "") + (type && "." + type);
+      : item.name.replace(TYPE, "") + (type && "." + type);
     if (items.some(other => other !== item && same(other.name, name))) throw Error(`${name} is already in this zip.`);
     const [before] = original(item);
     change(items.map(other => other === item ? { ...item, ...file, name, removed: false, was: before } : other));
@@ -161,10 +171,10 @@ export function ZipEditor() {
     const what = label(name);
     return <>
       {status && <span className="zip-state" data-state={status}>{status}</span>}
-      {status && <button className="wwk-btn sm" aria-label={`Undo ${what}`} onClick={() => restore(name)}>Undo</button>}
+      {status && <button className="wwk-btn sm" aria-label={`Undo ${what}`} onClick={() => revert(name, false)}>Undo</button>}
       {status !== "Removed" && <>
         {item && <button className="wwk-btn sm" aria-label={`Replace ${what}`} onClick={() => run(() => replace(item))}>Replace</button>}
-        <button className="wwk-btn sm" aria-label={`Remove ${what}`} onClick={() => remove(name)}>Remove</button>
+        <button className="wwk-btn sm" aria-label={`Remove ${what}`} onClick={() => revert(name, true)}>Remove</button>
       </>}
     </>;
   }
@@ -199,10 +209,9 @@ export function ZipEditor() {
       </div>
       <ul className="zip-list" aria-label="Files in zip">
         {shownFolders.map(name => {
-          const inside = files.filter(within(name));
-          const left = inside.filter(item => !item.removed);
-          const status = inside.length && !left.length ? "Removed"
-            : inside.length && inside.every(item => state(item) === "Added") ? "Added" : undefined;
+          const inside = items.filter(within(name));
+          const left = inside.filter(item => !item.removed && !isFolder(item.name));
+          const status = (["Removed", "Added"] as const).find(kind => inside.every(item => state(item) === kind));
           return <li key={name}>
             <span className="zip-thumb"><Icon name="Files & PDFs" size={26} /></span>
             <button className="zip-name" onClick={() => { setFolder(name); setQuery(""); }}>

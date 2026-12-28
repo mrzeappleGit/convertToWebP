@@ -61,8 +61,7 @@ fn is_clutter(name: &str) -> bool {
     let file = name.rsplit('/').next().unwrap_or_default();
     name.starts_with("__MACOSX/")
         || file.starts_with("._")
-        || ["ds_store", "thumbs.db", "desktop.ini"]
-            .contains(&file.trim_start_matches('.').to_lowercase().as_str())
+        || [".ds_store", "thumbs.db", "desktop.ini"].contains(&file.to_lowercase().as_str())
 }
 
 fn open(path: &Path) -> Result<Archive> {
@@ -186,8 +185,24 @@ pub async fn zip_thumbnail(path: PathBuf, index: Option<usize>) -> Result<String
     .await
 }
 
-fn key(name: &str) -> String {
-    name.trim_end_matches('/').to_lowercase()
+/// The names a zip already uses. Letter case is ignored, as Windows and macOS do.
+#[derive(Default)]
+struct Names {
+    files: HashSet<String>,
+    folders: HashSet<String>,
+}
+
+impl Names {
+    /// Returns false if the name is taken, or is a file here and a folder there.
+    fn insert(&mut self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        let mut free = true;
+        for (slash, _) in name.match_indices('/') {
+            free &= !self.files.contains(&name[..slash]);
+            self.folders.insert(name[..slash].to_owned());
+        }
+        name.ends_with('/') || (free & !self.folders.contains(&name) & self.files.insert(name))
+    }
 }
 
 /// Kept entries are copied as stored, so photos are never recompressed.
@@ -200,11 +215,11 @@ fn write_zip<W: Write + Seek>(
 ) -> Result<W> {
     let mut out = ZipWriter::new(out);
     out.set_raw_comment(zip.comment().into()).map_err(text)?;
-    let mut names = HashSet::new();
+    let mut names = Names::default();
     for index in 0..zip.len() {
         let name = entry_name(zip, index)?;
         if !removed.contains(&index) && !is_clutter(&name) {
-            names.insert(key(&name));
+            names.insert(&name);
             out.raw_copy_file(zip.by_index_raw(index).map_err(text)?).map_err(text)?;
         }
     }
@@ -212,8 +227,8 @@ fn write_zip<W: Write + Seek>(
         if name.contains('\\') || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
             return Err(format!("This name can't be used in a zip: {name}"));
         }
-        if !names.insert(key(name)) {
-            return Err(format!("The zip would hold two files named {name}."));
+        if !names.insert(name) {
+            return Err(format!("{name} has the same name as another file or folder in this zip."));
         }
         let failed = |e: std::io::Error| format!("Could not add {}: {e}", path.display());
         let mut file = File::open(path).map_err(failed)?;
@@ -389,6 +404,8 @@ mod tests {
             ("../evil.jpg", &photo),
             ("/evil.jpg", &photo),
             ("a\\evil.jpg", &photo),
+            ("press/WEB", &photo),
+            ("Press/Web/Sam.jpg/Lee.jpg", &photo),
             ("Press/gone.jpg", &dir.path().join("gone.jpg")),
         ] {
             let added = [Added { name: name.into(), path: path.clone(), size: 1 }];
@@ -407,13 +424,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let person = dir.path().join("Lee Park");
         fs::create_dir_all(person.join("Print")).unwrap();
-        for name in ["Print/Lee.tif", "Lee.jpg", ".DS_Store", "._Lee.jpg", "Thumbs.db"] {
+        for name in ["Print/Lee.tif", "Lee.jpg", ".DS_Store", "._Lee.jpg", "Thumbs.db", "DS_Store"] {
             fs::write(person.join(name), "x").unwrap();
         }
         let mut found = Vec::new();
         collect(person, "", &mut found).unwrap();
         let names: Vec<_> = found.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["Lee Park/Lee.jpg", "Lee Park/Print/Lee.tif"]);
+        assert_eq!(names, ["Lee Park/DS_Store", "Lee Park/Lee.jpg", "Lee Park/Print/Lee.tif"]);
     }
 
     #[test]

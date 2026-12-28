@@ -6,7 +6,7 @@ import { invoke } from "../invoke";
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 const click = async (name: string) => act(async () => fireEvent.click(screen.getByRole("button", { name })));
 const source = { path: "C:\\Press.zip", identity: "1", size: "9", modified: "5" };
-const names = ["Press/", "Press/Print/Jane Doe.jpg", "Press/Web/Jane Doe.jpg", "Press/Web/Sam.jpg", "Press/Web/Old/Kim.jpg"];
+const names = ["Press/", "Press/Print/Jane Doe.jpg", "Press/Web/Jane Doe.jpg", "Press/Web/Sam.jpg", "Press/Web/Old/Kim.jpg", "Press/Empty/", "Press/.env"];
 let picked: string, chosen: string[], fail: boolean;
 
 function mockZip() {
@@ -20,7 +20,7 @@ function mockZip() {
     if (cmd === "zip_additions") return paths.map(p => ({ name: p.split("\\").pop(), path: p, size: 2000 }));
     return ({
       pick_file: picked, pick_files: chosen, zip_thumbnail: "data:image/png;base64,AA==",
-      open_zip: { source, entries: names.map((name, index) => ({ index, name, size: 1000 })) },
+      open_zip: { source: { ...source, path }, entries: names.map((name, index) => ({ index, name, size: 1000 })) },
       save_zip: { path: source.path, previous: "C:\\Press (previous).zip" },
     } as Record<string, unknown>)[cmd];
   });
@@ -91,4 +91,43 @@ it("undoes each change and keeps edits when saving fails", async () => {
   expect(row("Sam.jpg")).toHaveTextContent("Removed");
   await click("Undo Sam.jpg");
   expect(screen.getByText("No changes yet")).toBeVisible();
+});
+
+it("refuses an undo that would give two files the same name", async () => {
+  await openZip();
+  fireEvent.click(screen.getByText("Web"));
+  await click("Replace Sam.jpg");
+  chosen = ["D:\\Sam.jpg"];
+  await click("Add files");
+  for (const action of ["Undo Sam.PNG", "Remove Sam.PNG"]) {
+    await click(action);
+    expect(screen.getByRole("alert")).toHaveTextContent("Another file is now named Sam.jpg");
+    expect(row("Sam.PNG")).toHaveTextContent("Replaced");
+  }
+  await click("Undo Sam.jpg");
+  await click("Undo Sam.PNG");
+  expect(screen.getByText("No changes yet")).toBeVisible();
+});
+
+it("undoes removing an empty folder and keeps the whole name of a dotfile", async () => {
+  await openZip();
+  await click("Remove Empty");
+  expect(row("Empty")).toHaveTextContent("Removed");
+  await click("Undo Empty");
+  expect(row("Empty")).not.toHaveTextContent("Removed");
+  picked = "D:\\config.txt";
+  await click("Replace .env");
+  expect(row(".env.txt")).toHaveTextContent("Replaced");
+});
+
+it("loads new thumbnails for a second zip with the same date", async () => {
+  await openZip();
+  fireEvent.click(screen.getByText("Web"));
+  const loaded = (path: string) => expect(invoke).toHaveBeenCalledWith("zip_thumbnail", { path, index: 3 });
+  await waitFor(() => loaded(source.path));
+  picked = "C:\\Other.zip";
+  await click("Open zip");
+  fireEvent.click(await screen.findByText("Press"));
+  fireEvent.click(screen.getByText("Web"));
+  await waitFor(() => loaded("C:\\Other.zip"));
 });
