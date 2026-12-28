@@ -3,18 +3,23 @@ name: Tauri CI
 on:
   push:
     branches: [master]
+    paths-ignore: [README.md, 'docs/**']
   pull_request:
     branches: [master]
+    paths-ignore: [README.md, 'docs/**']
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+# A newer push to a pull request replaces its running checks. Every push to
+# master gets its own group, so a release is never canceled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -22,7 +27,6 @@ jobs:
       - run: npm test
 
   build:
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -53,9 +57,9 @@ jobs:
       MAC_SIGN: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
       UPDATE_SIGN: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -188,14 +192,14 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: npm run tauri build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.bundle-path }}
 
   # Publishes a release when master's version has no release yet, so bumping the version is what ships
   release:
-    needs: build
+    needs: [test, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
@@ -203,7 +207,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Resolve version
         id: version
@@ -219,7 +223,7 @@ jobs:
             echo "tag=v$v" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.version.outputs.tag
         with:
           path: artifacts
