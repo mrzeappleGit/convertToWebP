@@ -31,6 +31,7 @@ describe("tool catalog", () => {
       ["pdfkit", "PDF Toolkit", "Files & PDFs"],
       ["metadata", "Metadata Inspector", "Files & PDFs"],
       ["comments", "Word Comment Remover", "Files & PDFs"],
+      ["zip", "Zip Editor", "Files & PDFs"],
       ["text", "Text Formatter", "Text"],
       ["json", "JSON Formatter", "Developer"],
       ["code", "Code Formatter", "Developer"],
@@ -54,7 +55,8 @@ describe("compatible", () => {
     { extensions: ["html", "htm", "CSS", "js", "mjs", "cjs", "SQL"], ids: ["code", "diff", "renamer"] },
     { extensions: ["txt", "md", "markdown", "CSV", "ts", "tsx", "jsx", "py", "rs"], ids: ["diff", "renamer"] },
     { extensions: ["SVG"], ids: ["renamer", "svgopt"] },
-    { extensions: ["zip", "hex"], ids: ["renamer"] },
+    { extensions: ["ZIP"], ids: ["renamer", "zip"] },
+    { extensions: ["rar", "hex"], ids: ["renamer"] },
   ])("routes $extensions by final extension", ({ extensions, ids }) => {
     for (const ext of extensions) {
       const path = `C:\\Files\\asset.v1.${ext}`;
@@ -101,6 +103,7 @@ describe("searchTools", () => {
     expect(searchTools("minify vector", []).map(t => t.id)).toEqual(["svgopt"]);
     expect(searchTools("remove EXIF GPS", []).map(t => t.id)).toEqual(["metadata"]);
     expect(searchTools("remove word comments", []).map(t => t.id)).toEqual(["comments"]);
+    expect(searchTools("update press photos", []).map(t => t.id)).toEqual(["zip"]);
     expect(searchTools("split merge pdf", []).map(t => t.id)).toEqual(["pdfkit"]);
     expect(searchTools("developer data URL", []).map(t => t.id)).toEqual(["base64"]);
     expect(searchTools("developer barcode", []).map(t => t.id)).toEqual(["qr"]);
@@ -119,7 +122,7 @@ describe("searchTools", () => {
 
   it("shows favorites in saved order before the alphabetical remainder for a blank query", () => {
     expect(searchTools("   ", ["text", "crop"]).map(t => t.id))
-      .toEqual(["text", "crop", "audioconvert", "audio", "captions", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "social", "svgopt", "thumbnail", "vcompress", "video", "gif", "trim", "watermark", "comments"]);
+      .toEqual(["text", "crop", "audioconvert", "audio", "captions", "background", "base64", "code", "palette", "contrast", "gradient", "diff", "favicon", "renamer", "compare", "converter", "svg", "json", "metadata", "pdf", "pdfkit", "qr", "picker", "screenshot", "social", "svgopt", "thumbnail", "vcompress", "video", "gif", "trim", "watermark", "comments", "zip"]);
   });
 
   it("ranks exact names, prefixes and other matches alphabetically within each group", () => {

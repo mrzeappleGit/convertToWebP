@@ -108,6 +108,7 @@ const schemas = {
   pdfkit: { reduce: bool },
   metadata: { allowReencode: bool },
   comments: {}, // The document is the only input.
+  zip: {}, // The zip and its edits are inputs.
   text: { mode: choice("slug", "lowercase", "UPPERCASE", "Title Case", "camelCase", "kebab-case", "snake_case") },
   json: { indent: choice("  ", "    ", "\t", "") },
   code: { lang: choice("html", "css", "js", "sql"), indent: choice("2", "4", "tab") },

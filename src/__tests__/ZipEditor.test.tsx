@@ -1,0 +1,94 @@
+import { expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import App from "../App";
+import { invoke } from "../invoke";
+
+vi.mock("../invoke", () => ({ invoke: vi.fn() }));
+const click = async (name: string) => act(async () => fireEvent.click(screen.getByRole("button", { name })));
+const source = { path: "C:\\Press.zip", identity: "1", size: "9", modified: "5" };
+const names = ["Press/", "Press/Print/Jane Doe.jpg", "Press/Web/Jane Doe.jpg", "Press/Web/Sam.jpg", "Press/Web/Old/Kim.jpg"];
+let picked: string, chosen: string[], fail: boolean;
+
+function mockZip() {
+  picked = "D:\\IMG_4411.PNG";
+  chosen = [];
+  fail = false;
+  vi.mocked(invoke).mockReset().mockImplementation(async (cmd, args) => {
+    const { path, paths } = (args ?? {}) as { path: string; paths: string[] };
+    if (cmd === "save_zip" && fail) throw Error("This zip changed after you opened it.");
+    if (cmd === "inspect_input") return { path, kind: "file", hasImages: false };
+    if (cmd === "zip_additions") return paths.map(p => ({ name: p.split("\\").pop(), path: p, size: 2000 }));
+    return ({
+      pick_file: picked, pick_files: chosen, zip_thumbnail: "data:image/png;base64,AA==",
+      open_zip: { source, entries: names.map((name, index) => ({ index, name, size: 1000 })) },
+      save_zip: { path: source.path, previous: "C:\\Press (previous).zip" },
+    } as Record<string, unknown>)[cmd];
+  });
+}
+
+const row = (name: string) => screen.getByText(name).closest("li")!;
+const savedWith = () => vi.mocked(invoke).mock.calls.findLast(([cmd]) => cmd === "save_zip")![1];
+
+async function openZip() {
+  mockZip();
+  render(<App />);
+  await click("Files & PDFs");
+  await click("Zip Editor");
+  await screen.findByRole("heading", { name: "Zip Editor" });
+  picked = source.path;
+  await click("Open zip");
+  picked = "D:\\IMG_4411.PNG";
+  fireEvent.click(await screen.findByText("Press"));
+}
+
+it("replaces, adds and removes people across nested folders", async () => {
+  await openZip();
+  expect(row("Web")).toHaveTextContent("3 files");
+  fireEvent.click(screen.getByText("Web"));
+  expect(screen.queryByText("Kim.jpg")).toBeNull();
+
+  await click("Replace Jane Doe.jpg");
+  expect(row("Jane Doe.PNG")).toHaveTextContent("Replaced");
+  chosen = ["D:\\Lee.jpg", "D:\\sam.jpg"];
+  await click("Add files");
+  expect(row("Lee.jpg")).toHaveTextContent("Added");
+  expect(row("Sam.jpg")).toHaveTextContent("Replaced");
+  await click("Remove Old");
+  expect(row("Old")).toHaveTextContent("Removed");
+
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search all folders" }), { target: { value: "jane" } });
+  expect(within(screen.getByRole("list", { name: "Files in zip" })).getAllByRole("listitem")).toHaveLength(2);
+  await click("Remove Jane Doe.jpg");
+  expect(screen.getByText("1 added, 2 replaced, 2 removed")).toBeVisible();
+
+  await click("Update zip");
+  expect(savedWith()).toMatchObject({
+    source, target: null, removed: [1, 2, 3, 4],
+    added: [
+      { name: "Press/Web/Jane Doe.PNG", path: "D:\\IMG_4411.PNG" },
+      { name: "Press/Web/Sam.jpg", path: "D:\\sam.jpg" },
+      { name: "Press/Web/Lee.jpg", path: "D:\\Lee.jpg" },
+    ],
+  });
+  expect(await screen.findByText(/kept as Press \(previous\)\.zip/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Update zip" })).toBeDisabled();
+});
+
+it("undoes each change and keeps edits when saving fails", async () => {
+  await openZip();
+  await click("Remove Web");
+  expect(row("Web")).toHaveTextContent("0 files");
+  await click("Undo Web");
+  expect(screen.getByRole("button", { name: "Update zip" })).toBeDisabled();
+
+  fireEvent.click(screen.getByText("Web"));
+  await click("Replace Sam.jpg");
+  await click("Remove Sam.PNG");
+  expect(row("Sam.jpg")).toHaveTextContent("Removed");
+  fail = true;
+  await click("Update zip");
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/changed after you opened it/));
+  expect(row("Sam.jpg")).toHaveTextContent("Removed");
+  await click("Undo Sam.jpg");
+  expect(screen.getByText("No changes yet")).toBeVisible();
+});

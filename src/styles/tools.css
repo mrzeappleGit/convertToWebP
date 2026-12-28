@@ -187,3 +187,16 @@
 .palette-color { display: grid; gap: 3px; padding: 8px; }
 .palette-color .tool-row { gap: 5px; }
 .palette-color .wwk-btn { padding: 4px 7px; }
+
+.zip-crumbs { flex: 1 1 auto; gap: 4px; }
+.zip-crumbs [aria-current] { border-color: var(--primary); color: var(--primary); }
+.zip-list { max-height: 56vh; margin: 0; padding: 0; overflow: auto; list-style: none; border-block: 1px solid var(--border); }
+.zip-list li { display: flex; align-items: center; gap: 8px; padding: 6px 4px; }
+.zip-list li + li { border-top: 1px solid var(--border); }
+.zip-thumb { display: grid; flex: none; place-items: center; width: 56px; height: 56px; color: var(--text-muted); }
+.zip-thumb img { width: 56px; height: 56px; object-fit: contain; }
+.zip-name { display: grid; flex: 1; min-width: 0; text-align: left; }
+button.zip-name { padding: 0; border: 0; color: inherit; background: none; font: inherit; cursor: pointer; }
+button.zip-name:hover strong { color: var(--primary); }
+.zip-state { color: var(--primary); font-size: 12px; font-weight: 600; }
+.zip-state[data-state="Removed"] { color: var(--error); }
