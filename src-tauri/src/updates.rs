@@ -41,7 +41,8 @@ fn installed() -> Option<PathBuf> {
 /// CipherLoom.app, given CipherLoom.app/Contents/MacOS/app.
 fn app_bundle(exe: &Path) -> Option<PathBuf> {
     let bundle = exe.ancestors().nth(3)?;
-    (bundle.extension()? == "app").then(|| bundle.to_owned())
+    (bundle.extension()? == "app" && exe.parent()?.ends_with("Contents/MacOS"))
+        .then(|| bundle.to_owned())
 }
 
 /// Programs started from another AppImage inherit its variables, so only trust
@@ -289,13 +290,7 @@ fn replace_and_launch(
     let failed = match install(current) {
         Err(error) => error,
         Ok(()) => match launch(current) {
-            Ok(()) => {
-                // Windows can't delete a running program, so its backup stays.
-                if !cfg!(windows) {
-                    remove(&backup).ok();
-                }
-                return Ok(());
-            }
+            Ok(()) => return Ok(()),
             Err(error) => {
                 remove(current).map_err(|e| {
                     format!(
@@ -312,6 +307,29 @@ fn replace_and_launch(
     Err(format!(
         "Update failed. Your previous version was restored. {failed}"
     ))
+}
+
+/// Deletes the copies that updates of `current` moved aside.
+fn remove_backups(current: &Path) -> Option<()> {
+    let prefix = format!("{}.", current.file_name()?.to_str()?);
+    for entry in fs::read_dir(current.parent()?).ok()?.flatten() {
+        let name = entry.file_name();
+        let backup = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(".bak")?.rsplit_once('.'));
+        if backup.is_some_and(|(tag, pid)| version(tag).is_some() && pid.parse::<u32>().is_ok()) {
+            remove(&entry.path()).ok();
+        }
+    }
+    Some(())
+}
+
+/// Called once the window has loaded, which shows that this version works.
+/// Windows keeps its backups.
+pub fn started() {
+    if !cfg!(windows) {
+        std::thread::spawn(|| remove_backups(&installed()?));
+    }
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
@@ -535,11 +553,25 @@ mod tests {
             }
         }
         assert_eq!(fs::read(&current).unwrap(), b"new");
-        let kept = fs::read_dir(dir.path())
-            .unwrap()
-            .flatten()
-            .any(|entry| fs::read(entry.path()).unwrap() == b"original");
-        assert_eq!(kept, cfg!(windows));
+        let names = || {
+            let entries = fs::read_dir(dir.path()).unwrap().flatten();
+            entries.map(|e| e.file_name().into_string().unwrap()).collect::<Vec<_>>()
+        };
+        let backup = names().into_iter().find(|name| name.ends_with(".bak")).unwrap();
+        assert_eq!(fs::read(dir.path().join(backup)).unwrap(), b"original");
+
+        // The next start clears the backup, and nothing that only looks like one.
+        let app = "My App & 100%.exe";
+        let others = [format!("{app}.bak"), format!("{app}.notes.1.bak"), "Other.exe.3.1.0.1.bak".into()];
+        for name in &others {
+            fs::write(dir.path().join(name), b"").unwrap();
+        }
+        remove_backups(&current).unwrap();
+        let mut left = names();
+        let mut expected = [&[app.to_owned()], &others[..]].concat();
+        left.sort();
+        expected.sort();
+        assert_eq!(left, expected);
     }
 
     #[test]
@@ -550,6 +582,7 @@ mod tests {
             Some("/Applications/CipherLoom.app".into())
         );
         assert_eq!(bundle("/src/target/debug/app"), None);
+        assert_eq!(bundle("/work/project.app/target/debug/app"), None);
         let image = |exe: &str| app_image(Path::new(exe), "/home/me/C.AppImage".into(), "/tmp/.mount_C1".into());
         assert_eq!(image("/tmp/.mount_C1/usr/bin/app"), Some("/home/me/C.AppImage".into()));
         assert_eq!(image("/usr/bin/app"), None);
@@ -609,6 +642,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(started.exists(), "The new version did not start");
+        remove_backups(&current).unwrap();
         let left = fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.path());
         assert!(left.into_iter().all(|path| path == started || path == current));
     }
