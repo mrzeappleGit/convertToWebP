@@ -434,6 +434,10 @@ pub async fn download_and_install_update(
         return Err("Download canceled.".into());
     }
     let staged = result?;
+    // A download takes long enough for something else to be put in its place.
+    if installed().as_ref() != Some(&current) {
+        return Err("CipherLoom was moved during the download, so nothing was changed. Open it again and retry.".into());
+    }
     app.emit(
         "update-progress",
         Progress {
