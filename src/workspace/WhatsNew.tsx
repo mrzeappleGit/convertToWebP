@@ -24,10 +24,10 @@ export function WhatsNew({ close, themes, updates }: {
       </div>
       <div className="release-body">
         <section>
-          <Icon name="comments" size={20} />
-          <div><h3>New in 3.1: Word Comment Remover</h3>
-            <p>Save a copy of a Word document without its comments and replies. Your original stays as it is.</p>
-            <button className="release-link" onClick={() => { close(); dispatch({ open: "comments" }); }}>Open Word Comment Remover</button>
+          <Icon name="zip" size={20} />
+          <div><h3>New in 3.2: Zip Editor</h3>
+            <p>Replace, add or remove files inside a zip, however deep the folders go. Updating a zip keeps the version from before beside it.</p>
+            <button className="release-link" onClick={() => { close(); dispatch({ open: "zip" }); }}>Open Zip Editor</button>
           </div>
         </section>
         <div className="news-feature">
@@ -66,8 +66,8 @@ export function WhatsNew({ close, themes, updates }: {
         </section>
         <section>
           <Icon name="Queue" size={20} />
-          <div><h3>See what’s in an update</h3>
-            <p>Read full release notes, then install and restart in one step on Windows, Mac and Linux (AppImage).</p>
+          <div><h3>One-step updates</h3>
+            <p>Read the release notes, then install and restart in one step. New in 3.2 for Apple Silicon Macs and the Linux AppImage.</p>
             <button className="release-link" onClick={() => { close(); updates(); }}>Check for updates</button>
           </div>
         </section>
