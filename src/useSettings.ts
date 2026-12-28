@@ -57,7 +57,7 @@ const DEFAULTS: AppSettings = {
   crop: { aspect: "free", format: "png", quality: 90 },
 };
 
-function deepMerge<T extends object>(target: T, source: object): T {
+export function deepMerge<T extends object>(target: T, source: object): T {
   const out = { ...target } as Record<string, unknown>;
   for (const [key, value] of Object.entries(source)) {
     const current = out[key];

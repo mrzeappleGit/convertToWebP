@@ -7,7 +7,7 @@ globalThis.ResizeObserver = class {
   observe() {}
   unobserve() {}
   disconnect() {}
-} as any;
+};
 
 describe("ImageCropper", () => {
   it("renders the Load Image button", () => {

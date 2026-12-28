@@ -7,10 +7,10 @@ describe("usePersistentState", () => {
 
   it("restores a saved value on the next mount", () => {
     const first = renderHook(() => usePersistentState("t.dest", ""));
-    act(() => first.result.current[1]("C:\out"));
+    act(() => first.result.current[1]("C:\\out"));
     first.unmount();
     const second = renderHook(() => usePersistentState("t.dest", ""));
-    expect(second.result.current[0]).toBe("C:\out");
+    expect(second.result.current[0]).toBe("C:\\out");
   });
 
   it("falls back to the initial value on corrupt or mistyped data", () => {
