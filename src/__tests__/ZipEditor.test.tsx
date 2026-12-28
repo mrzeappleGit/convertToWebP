@@ -202,3 +202,37 @@ it("leaves a new folder when its only file is undone", async () => {
   expect(screen.getByText(/^Adds to Press\./)).toBeVisible();
   expect(screen.queryByText("New")).toBeNull();
 });
+
+it("puts files from a folder spelled differently into the one in the zip", async () => {
+  await openZip();
+  chosen = ["D:\\web/Lee.jpg", "D:\\web/New/Zoe.jpg"];
+  await click("Add files");
+  expect(screen.queryByText("web")).toBeNull();
+  await click("Update zip");
+  expect(savedWith()).toMatchObject({ added: [{ name: "Press/Web/Lee.jpg" }, { name: "Press/Web/New/Zoe.jpg" }] });
+});
+
+it("has no changes left once everything in a removed folder is undone", async () => {
+  await openZip();
+  await click("Zip");
+  await click("Remove Press");
+  fireEvent.click(screen.getByText("Press", { selector: "strong" }));
+  for (const name of ["Print", "Web", "Case", "Empty", ".env"]) await click(`Undo ${name}`);
+  expect(screen.getByText("No changes yet")).toBeVisible();
+});
+
+it("loads one preview at a time when the folder changes", async () => {
+  await openZip();
+  const mocked = vi.mocked(invoke).getMockImplementation()!;
+  const previews: (() => void)[] = [];
+  vi.mocked(invoke).mockImplementation((cmd, args) => cmd === "zip_thumbnail"
+    ? new Promise(resolve => previews.push(() => resolve(""))) : mocked(cmd, args));
+  fireEvent.click(screen.getByText("Web"));
+  await waitFor(() => expect(previews).toHaveLength(1));
+  await click("Press");
+  await act(async () => fireEvent.click(screen.getByText("Print")));
+  expect(previews).toHaveLength(1);
+  await act(async () => previews[0]());
+  expect(previews).toHaveLength(2);
+  expect(invoke).toHaveBeenLastCalledWith("zip_thumbnail", { path: source.path, index: 1 });
+});
