@@ -227,6 +227,9 @@ fn write_zip<W: Write + Seek>(
         if name.contains('\\') || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
             return Err(format!("This name can't be used in a zip: {name}"));
         }
+        if is_clutter(name) {
+            return Err(format!("{name} is a system file name, so it would be left out of the zip."));
+        }
         if !names.insert(name) {
             return Err(format!("{name} has the same name as another file or folder in this zip."));
         }
@@ -405,6 +408,7 @@ mod tests {
             ("/evil.jpg", &photo),
             ("a\\evil.jpg", &photo),
             ("press/WEB", &photo),
+            ("Press/Thumbs.db", &photo),
             ("Press/Web/Sam.jpg/Lee.jpg", &photo),
             ("Press/gone.jpg", &dir.path().join("gone.jpg")),
         ] {

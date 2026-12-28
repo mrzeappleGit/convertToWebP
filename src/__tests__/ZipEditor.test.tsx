@@ -6,7 +6,7 @@ import { invoke } from "../invoke";
 vi.mock("../invoke", () => ({ invoke: vi.fn() }));
 const click = async (name: string) => act(async () => fireEvent.click(screen.getByRole("button", { name })));
 const source = { path: "C:\\Press.zip", identity: "1", size: "9", modified: "5" };
-const names = ["Press/", "Press/Print/Jane Doe.jpg", "Press/Web/Jane Doe.jpg", "Press/Web/Sam.jpg", "Press/Web/Old/Kim.jpg", "Press/Empty/", "Press/.env"];
+const names = ["Press/", "Press/Print/Jane Doe.jpg", "Press/Web/Jane Doe.jpg", "Press/Web/Sam.jpg", "Press/Web/Old/Kim.jpg", "Press/Empty/", "Press/.env", "Press/Case/A.txt", "Press/Case/a.txt"];
 let picked: string, chosen: string[], fail: boolean;
 
 function mockZip() {
@@ -84,12 +84,15 @@ it("undoes each change and keeps edits when saving fails", async () => {
   fireEvent.click(screen.getByText("Web"));
   await click("Replace Sam.jpg");
   await click("Remove Sam.PNG");
-  expect(row("Sam.jpg")).toHaveTextContent("Removed");
+  expect(row("Sam.PNG")).toHaveTextContent("Removed");
   fail = true;
   await click("Update zip");
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/changed after you opened it/));
-  expect(row("Sam.jpg")).toHaveTextContent("Removed");
-  await click("Undo Sam.jpg");
+  expect(row("Sam.PNG")).toHaveTextContent("Removed");
+  await click("Undo Sam.PNG");
+  expect(row("Sam.PNG")).toHaveTextContent("Replaced");
+  await click("Undo Sam.PNG");
+  expect(row("Sam.jpg")).not.toHaveTextContent("Replaced");
   expect(screen.getByText("No changes yet")).toBeVisible();
 });
 
@@ -99,11 +102,9 @@ it("refuses an undo that would give two files the same name", async () => {
   await click("Replace Sam.jpg");
   chosen = ["D:\\Sam.jpg"];
   await click("Add files");
-  for (const action of ["Undo Sam.PNG", "Remove Sam.PNG"]) {
-    await click(action);
-    expect(screen.getByRole("alert")).toHaveTextContent("Another file is now named Sam.jpg");
-    expect(row("Sam.PNG")).toHaveTextContent("Replaced");
-  }
+  await click("Undo Sam.PNG");
+  expect(screen.getByRole("alert")).toHaveTextContent("Another file is now named Sam.jpg");
+  expect(row("Sam.PNG")).toHaveTextContent("Replaced");
   await click("Undo Sam.jpg");
   await click("Undo Sam.PNG");
   expect(screen.getByText("No changes yet")).toBeVisible();
@@ -130,4 +131,56 @@ it("loads new thumbnails for a second zip with the same date", async () => {
   fireEvent.click(await screen.findByText("Press"));
   fireEvent.click(screen.getByText("Web"));
   await waitFor(() => loaded("C:\\Other.zip"));
+});
+
+it("brings back edits made in a folder before it was removed", async () => {
+  await openZip();
+  fireEvent.click(screen.getByText("Web"));
+  await click("Replace Sam.jpg");
+  chosen = ["D:\\Lee.jpg"];
+  await click("Add files");
+  await click("Remove Jane Doe.jpg");
+  await click("Press");
+  await click("Remove Web");
+  expect(screen.getByText("3 removed")).toBeVisible();
+  await click("Undo Web");
+  expect(screen.getByText("1 added, 1 replaced, 1 removed")).toBeVisible();
+});
+
+it("replaces a file with the name of one that was removed", async () => {
+  await openZip();
+  fireEvent.click(screen.getByText("Web"));
+  picked = "D:\\new.png";
+  await click("Replace Sam.jpg");
+  await click("Remove Sam.png");
+  chosen = ["D:\\Sam.jpg"];
+  await click("Add files");
+  await click("Replace Sam.jpg");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getAllByText("Sam.png")).toHaveLength(2);
+  // Undoing that removal would now make two active files named Sam.png.
+  const gone = screen.getAllByRole("listitem").find(item => item.textContent!.includes("Removed"))!;
+  await act(async () => fireEvent.click(within(gone).getByRole("button", { name: "Undo Sam.png" })));
+  expect(screen.getByRole("alert")).toHaveTextContent("Another file is now named Sam.png");
+});
+
+it("edits a zip whose names differ only by case", async () => {
+  await openZip();
+  fireEvent.click(screen.getByText("Case"));
+  await click("Remove A.txt");
+  await click("Remove a.txt");
+  await click("Undo A.txt");
+  await click("Undo a.txt");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("No changes yet")).toBeVisible();
+});
+
+it("leaves a folder that saving emptied", async () => {
+  await openZip();
+  fireEvent.click(screen.getByText("Web"));
+  fireEvent.click(screen.getByText("Old"));
+  await click("Remove Kim.jpg");
+  names.splice(names.indexOf("Press/Web/Old/Kim.jpg"), 1);
+  await click("Update zip");
+  expect(await screen.findByText(/^Adds to Web\./)).toBeVisible();
 });

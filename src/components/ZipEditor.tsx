@@ -10,8 +10,9 @@ import { pickFile, pickFolder, savePath, ToolPanel } from "./ToolPanel";
 
 type Entry = { index: number; name: string; size: number };
 type Added = { name: string; path: string; size: number };
-/** `index` is the entry in the opened zip, `path` a file on disk to add or replace it with. */
-type Item = { name: string; size: number; index?: number; path?: string; removed?: boolean; was?: Item };
+/** `index` is the entry in the opened zip, `path` a file on disk to add or replace it with.
+ *  `removed` is true, or the name of the folder it was removed with. */
+type Item = { name: string; size: number; index?: number; path?: string; removed?: true | string; was?: Item };
 type Saved = { path: string; previous: string | null };
 
 const LIMIT = 500;
@@ -27,18 +28,23 @@ const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n ===
 const size = (bytes: number) => bytes < 1e6 ? `${Math.ceil(bytes / 1e3).toLocaleString()} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
 
 const original = (item: Item): Item[] =>
-  item.was ? [item.was] : item.index === undefined ? [] : [{ ...item, removed: false }];
+  item.was ? [item.was] : item.index === undefined ? [] : [{ ...item, removed: undefined }];
 
 function state(item: Item) {
   if (item.removed) return "Removed";
   if (item.path) return item.index === undefined ? "Added" : "Replaced";
 }
 
+/** An added file that was removed again changes nothing. */
+const isChange = (item: Item) => item.index === undefined ? !item.removed : !!state(item);
+
 function put(items: Item[], { name, path, size }: Added) {
-  const at = items.findIndex(item => same(item.name, name));
+  const matches = items.filter(item => same(item.name, name));
+  const at = items.indexOf(matches.find(item => !item.removed && item.name === name)
+    ?? matches.find(item => !item.removed) ?? matches[0]);
   if (at < 0) return [...items, { name, path, size }];
   const old = items[at];
-  return items.with(at, { ...old, path, size, removed: false, was: original(old)[0] });
+  return items.with(at, { ...old, path, size, removed: undefined, was: original(old)[0] });
 }
 
 export function ZipEditor() {
@@ -53,9 +59,9 @@ export function ZipEditor() {
   const requested = useRef(new Set<string>());
 
   const files = items.filter(item => !isFolder(item.name));
-  const tally = (kind: string) => files.filter(item => state(item) === kind).length;
+  const tally = (kind: string) => files.filter(item => isChange(item) && state(item) === kind).length;
   const changes = (["Added", "Replaced", "Removed"] as const).map(kind => [kind, tally(kind)] as const).filter(([, n]) => n);
-  const dirty = items.some(state);
+  const dirty = items.some(isChange);
   useToolStatus(busy, dirty);
 
   const folders = [...new Set(items.flatMap(({ name }) =>
@@ -90,6 +96,11 @@ export function ZipEditor() {
     const listing = await invoke<{ source: SourceStamp; entries: Entry[] }>("open_zip", { path });
     setSource(listing.source);
     setItems(listing.entries);
+    // The open folder is gone if everything in it was removed.
+    setFolder(name => {
+      while (name && !listing.entries.some(entry => entry.name.startsWith(name))) name = parent(name);
+      return name;
+    });
     setQuery("");
     setError("");
   }
@@ -106,16 +117,23 @@ export function ZipEditor() {
     setError("");
   }
 
-  const within = (name: string) => (item: Item) => item.name === name || (isFolder(name) && item.name.startsWith(name));
-  /** Puts the original entries back, unless a newer file has since taken one of their names. */
-  function revert(name: string, removed: boolean) {
-    const next = items.flatMap(item => within(name)(item) ? original(item).map(old => ({ ...old, removed })) : [item]);
-    const names = new Set<string>();
-    for (const item of next) {
-      const key = item.name.toLowerCase();
-      if (names.has(key)) return setError(`Another file is now named ${label(item.name)}. Remove or undo that one first.`);
-      names.add(key);
-    }
+  /** A folder is given by name, and a file as its item because a removed file can share its name. */
+  const within = (target: string | Item) => (item: Item) =>
+    typeof target === "string" ? item.name.startsWith(target) : item === target;
+  const remove = (target: string | Item) => change(items.map(item => within(target)(item) && !item.removed
+    ? { ...item, removed: typeof target === "string" ? target : true } : item));
+  /** Undoes the removal if there is one, and otherwise the change before it. */
+  function undo(target: string | Item) {
+    const inside = items.filter(within(target));
+    const together = inside.filter(item => item.removed === target);
+    const removed = together.length ? together : inside.filter(item => item.removed);
+    const restored = new Map((removed.length ? removed : inside).map(item =>
+      [item, removed.length ? [{ ...item, removed: undefined }] : original(item)]));
+    const next = items.flatMap(item => restored.get(item) ?? [item]);
+    // Zips made on Linux can hold names that differ only by case, so ignore entries that haven't changed.
+    const clash = [...restored.values()].flat().find(item => next.some(other =>
+      other !== item && !other.removed && same(other.name, item.name) && (other.path || item.path)));
+    if (clash) return setError(`Another file is now named ${label(clash.name)}. Remove or undo that one first.`);
     change(next);
   }
 
@@ -143,9 +161,9 @@ export function ZipEditor() {
     const type = extension(file.name);
     const name = same(type, extension(item.name)) ? item.name
       : item.name.replace(TYPE, "") + (type && "." + type);
-    if (items.some(other => other !== item && same(other.name, name))) throw Error(`${name} is already in this zip.`);
+    if (items.some(other => other !== item && !other.removed && same(other.name, name))) throw Error(`${name} is already in this zip.`);
     const [before] = original(item);
-    change(items.map(other => other === item ? { ...item, ...file, name, removed: false, was: before } : other));
+    change(items.map(other => other === item ? { ...item, ...file, name, was: before } : other));
   }
 
   async function save(target: string | null) {
@@ -167,14 +185,14 @@ export function ZipEditor() {
 
   const crumbs = folders.filter(name => folder.startsWith(name)).sort((a, b) => a.length - b.length);
 
-  function actions(name: string, status: string | undefined, item?: Item) {
-    const what = label(name);
+  function actions(target: string | Item, status: string | undefined) {
+    const what = label(typeof target === "string" ? target : target.name);
     return <>
       {status && <span className="zip-state" data-state={status}>{status}</span>}
-      {status && <button className="wwk-btn sm" aria-label={`Undo ${what}`} onClick={() => revert(name, false)}>Undo</button>}
+      {status && <button className="wwk-btn sm" aria-label={`Undo ${what}`} onClick={() => undo(target)}>Undo</button>}
       {status !== "Removed" && <>
-        {item && <button className="wwk-btn sm" aria-label={`Replace ${what}`} onClick={() => run(() => replace(item))}>Replace</button>}
-        <button className="wwk-btn sm" aria-label={`Remove ${what}`} onClick={() => revert(name, true)}>Remove</button>
+        {typeof target !== "string" && <button className="wwk-btn sm" aria-label={`Replace ${what}`} onClick={() => run(() => replace(target))}>Replace</button>}
+        <button className="wwk-btn sm" aria-label={`Remove ${what}`} onClick={() => remove(target)}>Remove</button>
       </>}
     </>;
   }
@@ -221,13 +239,13 @@ export function ZipEditor() {
             {actions(name, status)}
           </li>;
         })}
-        {listed.map(item => <li key={item.name}>
+        {listed.map(item => <li key={`${item.index ?? item.path} ${item.name}`}>
           <span className="zip-thumb">{thumbs[thumbKey(item)] ? <img src={thumbs[thumbKey(item)]} alt="" /> : <Icon name="file" size={24} />}</span>
           <span className="zip-name">
             <strong>{label(item.name)}</strong>
             <span className="tool-note">{term && parent(item.name) ? parent(item.name) + " · " : ""}{size(item.size)}</span>
           </span>
-          {actions(item.name, state(item), item)}
+          {actions(item, state(item))}
         </li>)}
       </ul>
       {!shownFolders.length && !listed.length && <p>{term ? "Nothing in this zip matches that name." : "This folder is empty."}</p>}
