@@ -44,11 +44,21 @@ function nearest(folder: string, items: { name: string }[]) {
 /** An added file that was removed again changes nothing. */
 const isChange = (item: Item) => item.index === undefined ? !item.removed : !!state(item);
 
+/** Spells the folders in a new name as the zip already does, so that "web" goes into "Web". */
+function inFolder(items: Item[], name: string) {
+  for (let end = name.lastIndexOf("/") + 1; end; end = parent(name.slice(0, end)).length) {
+    const found = items.filter(item => !item.removed).map(item => item.name.slice(0, end))
+      .filter(folder => same(folder, name.slice(0, end)));
+    if (found.length) return found.includes(name.slice(0, end)) ? name : found[0] + name.slice(end);
+  }
+  return name;
+}
+
 function put(items: Item[], { name, path, size }: Added) {
   const matches = items.filter(item => same(item.name, name));
   const at = items.indexOf(matches.find(item => !item.removed && item.name === name)
     ?? matches.find(item => !item.removed) ?? matches[0]);
-  if (at < 0) return [...items, { name, path, size }];
+  if (at < 0) return [...items, { name: inFolder(items, name), path, size }];
   const old = items[at];
   return items.with(at, { ...old, path, size, removed: undefined, was: original(old)[0] });
 }
@@ -63,6 +73,7 @@ export function ZipEditor() {
   const [error, setError] = useState("");
   const [busy, track] = usePending();
   const requested = useRef(new Set<string>());
+  const decoding = useRef(Promise.resolve());
 
   const files = items.filter(item => !isFolder(item.name));
   const tally = (kind: string) => files.filter(item => isChange(item) && state(item) === kind).length;
@@ -85,7 +96,7 @@ export function ZipEditor() {
   // One at a time, because a print photo can take hundreds of megabytes to decode.
   useEffect(() => {
     let stopped = false;
-    void (async () => {
+    decoding.current = decoding.current.then(async () => {
       for (const [key, path, index] of JSON.parse(wanted)) {
         if (stopped) return;
         if (requested.current.has(key)) continue;
@@ -94,7 +105,7 @@ export function ZipEditor() {
         const url = await invoke<string>("zip_thumbnail", { path, index }).catch(() => "");
         if (url) setThumbs(all => ({ ...all, [key]: url }));
       }
-    })();
+    });
     return () => { stopped = true; };
   }, [wanted]);
 
@@ -114,7 +125,10 @@ export function ZipEditor() {
     setFolder("");
   });
 
-  function change(next: Item[]) {
+  function change(edited: Item[]) {
+    // A folder with something in it again is no longer removed.
+    const next = edited.map(item => item.removed && isFolder(item.name)
+      && edited.some(other => !other.removed && other.name.startsWith(item.name)) ? { ...item, removed: undefined } : item);
     setItems(next);
     // Undoing the last addition to a new folder takes the folder away.
     setFolder(name => nearest(name, next));
