@@ -128,6 +128,7 @@ dependencies = [
  "png 0.17.16",
  "regex",
  "reqwest 0.12.28",
+ "roxmltree",
  "rten",
  "rten-tensor",
  "rustix",

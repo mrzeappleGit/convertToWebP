@@ -51,6 +51,7 @@ futures-util = "0.3"
 dirs = "6"
 minisign-verify = "0.3.0"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+roxmltree = "0.21"
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
