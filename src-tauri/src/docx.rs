@@ -10,7 +10,8 @@ use tempfile::NamedTempFile;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 const INVALID: &str = "Malformed or unsupported Word document. No copy was saved.";
-const PART_LIMIT: u64 = 256 * 1024 * 1024;
+/// For all XML parts together, so a small file cannot unpack into gigabytes.
+const XML_LIMIT: u64 = 256 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Serialize)]
@@ -23,7 +24,7 @@ pub struct CommentReport {
 #[tauri::command]
 pub async fn remove_comments(path: String, target: Option<String>) -> Result<CommentReport> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (count, bytes) = strip(&read_bytes(Path::new(&path), DOCUMENT_LIMIT)?)?;
+        let (count, bytes) = strip(&read_bytes(Path::new(&path), DOCUMENT_LIMIT)?, XML_LIMIT)?;
         let path = match target {
             Some(_) if count == 0 => return Err("This document has no comments.".into()),
             Some(target) => Some(save(Path::new(&target), &bytes)?),
@@ -42,9 +43,25 @@ fn save(target: &Path, bytes: &[u8]) -> Result<String> {
     publish(file, target)
 }
 
+/// Matches whole elements, and the CDATA and XML comments that may quote them.
 fn element(names: &str) -> Regex {
     let tag = format!(r"(?:[\w.-]+:)?(?:{names})");
-    Regex::new(&format!(r"<{tag}(?:\s[^>]*)?(?:/>|>\s*</{tag}\s*>)")).unwrap()
+    Regex::new(&format!(
+        r"(?s)<!\[CDATA\[.*?\]\]>|<!--.*?-->|<{tag}(?:\s[^>]*)?(?:/>|>\s*</{tag}\s*>)"
+    ))
+    .unwrap()
+}
+
+fn remove(xml: &str, names: &str, unwanted: impl Fn(&str) -> bool) -> String {
+    element(names)
+        .replace_all(xml, |found: &Captures| {
+            if found[0].starts_with("<!") || !unwanted(&found[0]) {
+                found[0].to_owned()
+            } else {
+                String::new()
+            }
+        })
+        .into_owned()
 }
 
 fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
@@ -80,21 +97,24 @@ fn rels_of(part: &str) -> String {
         .to_lowercase()
 }
 
-/// Every part a reader can get to from the package root.
-fn reachable(rels: &BTreeMap<String, String>, link: &Regex) -> HashSet<String> {
-    let mut seen = HashSet::new();
-    let mut queue = vec![String::new()];
+fn target(rels: &str, tag: &str) -> Option<String> {
+    if tag.starts_with("<!") || attribute(tag, "TargetMode") == Some("External") {
+        return None;
+    }
+    Some(resolve(rels, attribute(tag, "Target")?))
+}
+
+/// The given parts and everything they lead to. The package root is "".
+fn reachable(rels: &BTreeMap<String, String>, mut queue: Vec<String>) -> HashSet<String> {
+    let link = element("Relationship");
+    let mut seen: HashSet<String> = queue.iter().cloned().collect();
     while let Some(part) = queue.pop() {
         let key = rels_of(&part);
         let Some(xml) = rels.get(&key) else { continue };
-        for tag in link.find_iter(xml).map(|found| found.as_str()) {
-            if attribute(tag, "TargetMode") == Some("External") {
-                continue;
-            }
-            let Some(target) = attribute(tag, "Target") else {
-                continue;
-            };
-            let part = resolve(&key, target);
+        for part in link
+            .find_iter(xml)
+            .filter_map(|tag| target(&key, tag.as_str()))
+        {
             if seen.insert(part.clone()) {
                 queue.push(part);
             }
@@ -103,7 +123,7 @@ fn reachable(rels: &BTreeMap<String, String>, link: &Regex) -> HashSet<String> {
     seen
 }
 
-fn strip(source: &[u8]) -> Result<(usize, Vec<u8>)> {
+fn strip(source: &[u8], mut budget: u64) -> Result<(usize, Vec<u8>)> {
     if source.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
         return Err("Password-protected documents and older .doc files are unsupported. In Word, remove the password or save as .docx first.".into());
     }
@@ -135,12 +155,12 @@ fn strip(source: &[u8]) -> Result<(usize, Vec<u8>)> {
         let mut text = String::new();
         let file = archive.by_name(name).map_err(|_| INVALID)?;
         let size = file
-            .take(PART_LIMIT + 1)
+            .take(budget + 1)
             .read_to_string(&mut text)
-            .map_err(|_| INVALID)?;
-        if size as u64 > PART_LIMIT {
-            return Err("This document is too large to process.".into());
-        }
+            .map_err(|_| INVALID)? as u64;
+        budget = budget
+            .checked_sub(size)
+            .ok_or("This document is too large to process.")?;
         parts.insert(key, text);
     }
     if !parts
@@ -151,60 +171,41 @@ fn strip(source: &[u8]) -> Result<(usize, Vec<u8>)> {
     }
 
     // Comments spread over several parts: text, replies, ids, dates and
-    // reactions, commenter profiles, and tasks assigned from a comment.
-    let link = element("Relationship");
-    let linked = |tag: &str, kinds: &[&str]| {
-        attribute(tag, "Type").is_some_and(|kind| kinds.contains(&kind.rsplit('/').next().unwrap()))
-    };
+    // reactions, commenter profiles, and tasks assigned from a comment. Go by
+    // content, as earlier edits can leave parts behind that nothing links to.
+    let root = Regex::new(
+        r"(?s)^\x{feff}?(?:\s|<\?.*?\?>|<!--.*?-->)*<(?:[\w.-]+:)?(?:comments|commentsEx|commentsIds|commentsExtensible|people|Tasks)\s[^>]*(?:/wordprocessingml/|/office/word/|/documenttasks)",
+    )
+    .unwrap();
+    let comment = Regex::new(r"<(?:[\w.-]+:)?comment[\s>]").unwrap();
+    let about: BTreeMap<_, _> = parts.iter().filter(|(_, xml)| root.is_match(xml)).collect();
+    let count = about
+        .values()
+        .map(|xml| comment.find_iter(xml).count())
+        .sum();
+
     let mut rels: BTreeMap<_, _> = parts
         .iter()
         .filter(|(key, _)| key.ends_with(".rels"))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let comment = Regex::new(r"<(?:[\w.-]+:)?comment[\s>]").unwrap();
-    let texts: HashSet<String> = rels
-        .iter()
-        .flat_map(|(key, xml)| {
-            link.find_iter(xml)
-                .filter(|tag| linked(tag.as_str(), &["comments"]))
-                .filter_map(|tag| Some(resolve(key, attribute(tag.as_str(), "Target")?)))
-        })
-        .collect();
-    let count = texts
-        .iter()
-        .filter_map(|key| parts.get(key))
-        .map(|xml| comment.find_iter(xml).count())
-        .sum();
-
-    let before = reachable(&rels, &link);
-    for xml in rels.values_mut() {
-        *xml = link
-            .replace_all(xml, |found: &Captures| {
-                let kinds = [
-                    "comments",
-                    "commentsExtended",
-                    "commentsIds",
-                    "commentsExtensible",
-                    "people",
-                    "documenttasks",
-                ];
-                if linked(&found[0], &kinds) {
-                    String::new()
-                } else {
-                    found[0].to_owned()
-                }
-            })
-            .into_owned();
+    let package = String::new();
+    let before = reachable(
+        &rels,
+        about.keys().copied().chain([&package]).cloned().collect(),
+    );
+    for (key, xml) in &mut rels {
+        *xml = remove(xml, "Relationship", |tag| {
+            target(key, tag).is_some_and(|part| about.contains_key(&part))
+        });
     }
     // Pictures and links used only inside a comment go with it.
-    let after = reachable(&rels, &link);
+    let after = reachable(&rels, vec![package]);
     let gone: HashSet<String> = before
         .difference(&after)
         .flat_map(|part| [part.clone(), rels_of(part)])
         .collect();
 
-    let markers = element("commentRangeStart|commentRangeEnd|commentReference");
-    let overrides = element("Override");
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     for name in &names {
         let key = name.to_lowercase();
@@ -213,17 +214,14 @@ fn strip(source: &[u8]) -> Result<(usize, Vec<u8>)> {
         }
         let edited = match (rels.get(&key), parts.get(&key)) {
             (Some(xml), _) => xml.clone(),
-            (_, Some(xml)) if key == "[content_types].xml" => overrides
-                .replace_all(xml, |found: &Captures| {
-                    let part = attribute(&found[0], "PartName").unwrap_or_default();
-                    if gone.contains(&resolve("", part)) {
-                        String::new()
-                    } else {
-                        found[0].to_owned()
-                    }
-                })
-                .into_owned(),
-            (_, Some(xml)) => markers.replace_all(xml, "").into_owned(),
+            (_, Some(xml)) if key == "[content_types].xml" => remove(xml, "Override", |tag| {
+                attribute(tag, "PartName").is_some_and(|part| gone.contains(&resolve("", part)))
+            }),
+            (_, Some(xml)) => remove(
+                xml,
+                "commentRangeStart|commentRangeEnd|commentReference",
+                |_| true,
+            ),
             _ => String::new(),
         };
         if parts.get(&key).is_some_and(|xml| *xml != edited) {
@@ -288,14 +286,15 @@ mod tests {
                 rel(3, &format!("{MS}/people"), "people.xml"),
                 rel(4, &format!("{WORD}/image"), "media/shared.txt"),
             )),
-            ("word/comments.xml", r#"<w:comments><w:comment w:id="0" w:author="Bo"><w:p/></w:comment><w:comment w:id="1"><w:p/></w:comment></w:comments>"#.into()),
+            ("word/comments.xml", r#"<?xml version="1.0"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="Bo"><w:p/></w:comment><w:comment w:id="1"><w:p/></w:comment></w:comments>"#.into()),
             ("word/_rels/comments.xml.rels", format!(
                 "<Relationships>{}{}</Relationships>",
                 rel(1, &format!("{WORD}/image"), "media/private.txt"),
                 rel(2, &format!("{WORD}/image"), "media/shared.txt"),
             )),
-            ("word/commentsExtended.xml", "<w15:commentsEx/>".into()),
-            ("word/people.xml", r#"<w15:people><w15:person w15:author="Bo"/></w15:people>"#.into()),
+            ("word/commentsExtended.xml", r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"/>"#.into()),
+            ("word/people.xml", r#"<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:person w15:author="Bo"/></w15:people>"#.into()),
             ("word/media/private.txt", "private".into()),
             ("word/media/shared.txt", "shared".into()),
             ("customXml/item1.xml", "<commentReference/>".into()),
@@ -313,7 +312,7 @@ mod tests {
 
     #[test]
     fn removes_every_trace_of_comments_and_keeps_the_rest() {
-        let (count, bytes) = strip(&build(&document())).unwrap();
+        let (count, bytes) = strip(&build(&document()), XML_LIMIT).unwrap();
         assert_eq!(count, 2);
         let parts = read(&bytes);
         assert_eq!(
@@ -339,19 +338,72 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(strip(&bytes).unwrap().0, 0);
+        assert_eq!(strip(&bytes, XML_LIMIT).unwrap().0, 0);
+    }
+
+    #[test]
+    fn finds_comment_parts_that_nothing_links_to() {
+        let mut parts = document();
+        let link = rel(1, &format!("{WORD}/comments"), "comments.xml");
+        parts[3].1 = parts[3].1.replace(&link, "");
+        let (count, bytes) = strip(&build(&parts), XML_LIMIT).unwrap();
+        assert_eq!(count, 2);
+        let left = read(&bytes);
+        for name in [
+            "word/comments.xml",
+            "word/_rels/comments.xml.rels",
+            "word/media/private.txt",
+        ] {
+            assert!(!left.contains_key(name), "{name}");
+        }
+        assert!(left.contains_key("word/media/shared.txt"));
+    }
+
+    #[test]
+    fn keeps_unrelated_people_data_and_quoted_markers() {
+        let mut parts = document();
+        let link = rel(9, "http://example.com/relationships/people", "staff.xml");
+        parts[3].1 = parts[3]
+            .1
+            .replace("</Relationships>", &format!("{link}</Relationships>"));
+        let staff = r#"<people xmlns="http://example.com/staff"/>"#;
+        parts.push(("word/staff.xml", staff.into()));
+        let quoted = "<w:t><![CDATA[Type <w:commentReference/> here]]></w:t>";
+        parts[2].1 = parts[2].1.replace("</w:p>", &format!("{quoted}</w:p>"));
+        let left = read(&strip(&build(&parts), XML_LIMIT).unwrap().1);
+        assert_eq!(left["word/staff.xml"], staff);
+        assert!(left["word/_rels/document.xml.rels"].contains(&link));
+        assert!(left["word/document.xml"].contains(quoted));
+        assert_eq!(left["word/document.xml"].matches("commentRe").count(), 2);
+    }
+
+    #[test]
+    fn limits_the_unpacked_size_of_all_parts_together() {
+        let bytes = build(&document());
+        let total = read(&bytes)
+            .iter()
+            .filter(|(name, _)| !name.starts_with("customXml/") && !name.ends_with(".txt"))
+            .map(|(_, text)| text.len() as u64)
+            .sum();
+        assert!(strip(&bytes, total).is_ok());
+        assert!(strip(&bytes, total - 1).unwrap_err().contains("too large"));
     }
 
     #[test]
     fn refuses_signed_protected_and_unrelated_files() {
         let mut signed = document();
         signed.push(("_xmlsignatures/sig1.xml", "<Signature/>".into()));
-        assert!(strip(&build(&signed)).unwrap_err().contains("signed"));
-        assert!(strip(&[0xd0, 0xcf, 0x11, 0xe0, 0])
+        assert!(strip(&build(&signed), XML_LIMIT)
+            .unwrap_err()
+            .contains("signed"));
+        assert!(strip(&[0xd0, 0xcf, 0x11, 0xe0, 0], XML_LIMIT)
             .unwrap_err()
             .contains("Password"));
-        assert_eq!(strip(&package(&[("a.txt", "a")])).unwrap_err(), INVALID);
-        assert_eq!(strip(b"text").unwrap_err(), INVALID);
+        assert_eq!(
+            strip(&package(&[("a.txt", "a")]), XML_LIMIT).unwrap_err(),
+            INVALID
+        );
+        assert_eq!(strip(b"text", XML_LIMIT).unwrap_err(), INVALID);
     }
 
     /// Set DOCX to a real file to write DOCX.clean.docx beside it.
@@ -359,7 +411,7 @@ mod tests {
     #[ignore]
     fn cleans_a_real_document() {
         let path = std::env::var("DOCX").unwrap();
-        let (count, bytes) = strip(&std::fs::read(&path).unwrap()).unwrap();
+        let (count, bytes) = strip(&std::fs::read(&path).unwrap(), XML_LIMIT).unwrap();
         println!(
             "{count} -> {}",
             save(Path::new(&format!("{path}.clean.docx")), &bytes).unwrap()
