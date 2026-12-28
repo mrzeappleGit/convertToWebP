@@ -7,6 +7,7 @@ import metadataLicenses from "./assets/Metadata-licenses.txt?raw";
 import pdfLicenses from "./assets/PdfToolkit-licenses.txt?raw";
 import windowsLicense from "./assets/windows-sys-MIT.txt?raw";
 import rustixLicense from "./assets/rustix-MIT.txt?raw";
+import zipLicense from "./assets/zip-MIT.txt?raw";
 import "./styles/theme.css";
 import "./styles/layout.css";
 import { Workspace } from "./workspace/Workspace";
@@ -56,6 +57,7 @@ const LICENSES = [
   { name: "PDF Toolkit", text: pdfLicenses },
   { name: "windows-sys", text: windowsLicense },
   { name: "rustix", text: rustixLicense },
+  { name: "zip", text: zipLicense },
   { name: "FFmpeg", text: "CipherLoom runs FFmpeg as a separate program. The Windows ZIP includes the Gyan.dev FFmpeg 9.0.2 essentials build under GPLv3. See resources/FFmpeg-LICENSE.txt and resources/FFmpeg-README.txt for its license, source revision and build configuration. Other FFmpeg builds may have different licenses.", url: "https://ffmpeg.org/legal.html" },
   { name: "JPEG XL", text: 'This software includes the JPEG XL codec (libjxl) under the BSD 3-Clause License.\n\nCopyright (c) the JPEG XL Project Authors. All rights reserved.\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\n1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n\n2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n\n3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.' },
   { name: "image (Rust)", text: "The image crate is dual-licensed under MIT and Apache 2.0.\n\nCopyright (c) 2014 PistonDevelopers.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files.", url: "https://github.com/image-rs/image/blob/main/LICENSE-MIT" },

@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "watermark" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "captions" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "text" | "json" | "code" | "diff" | "base64" | "qr";
+export type ToolId = "converter" | "crop" | "favicon" | "compare" | "background" | "screenshot" | "social" | "watermark" | "video" | "vcompress" | "thumbnail" | "gif" | "audio" | "trim" | "captions" | "audioconvert" | "svg" | "svgopt" | "palette" | "picker" | "gradient" | "contrast" | "renamer" | "pdf" | "pdfkit" | "metadata" | "comments" | "text" | "json" | "code" | "diff" | "base64" | "qr";
 export type Category = "Images" | "Video" | "Audio" | "Design" | "Files & PDFs" | "Text" | "Developer";
 
 export interface Tool {
@@ -211,6 +211,13 @@ export const tools: Tool[] = [
     keywords: ["EXIF", "GPS", "IPTC", "XMP", "location", "privacy", "clean", "streams"],
     accepts: metadataExtensions,
     load: () => import("../components/Metadata").then(m => ({ default: m.Metadata })),
+  },
+  {
+    id: "comments", name: "Word Comment Remover", category: "Files & PDFs", icon: "💬",
+    purpose: "Save a copy of a Word document without its comments.",
+    keywords: ["delete", "strip", "clean", "review", "replies", "annotations"],
+    accepts: ["docx"],
+    load: () => import("../components/WordComments").then(m => ({ default: m.WordComments })),
   },
   {
     id: "text", name: "Text Formatter", category: "Text", icon: "Aa",

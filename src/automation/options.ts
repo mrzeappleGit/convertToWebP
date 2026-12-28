@@ -107,6 +107,7 @@ const schemas = {
   pdf: { fmt: choice("WebP", "PNG", "JPEG"), quality: integer(0, 100), margins: bool },
   pdfkit: { reduce: bool },
   metadata: { allowReencode: bool },
+  comments: {}, // The document is the only input.
   text: { mode: choice("slug", "lowercase", "UPPERCASE", "Title Case", "camelCase", "kebab-case", "snake_case") },
   json: { indent: choice("  ", "    ", "\t", "") },
   code: { lang: choice("html", "css", "js", "sql"), indent: choice("2", "4", "tab") },
