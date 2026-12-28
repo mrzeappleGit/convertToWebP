@@ -67,7 +67,7 @@ export function WhatsNew({ close, themes, updates }: {
         <section>
           <Icon name="Queue" size={20} />
           <div><h3>See what’s in an update</h3>
-            <p>Read full release notes, track downloads and retry a failed update. Windows restarts directly without opening a command window.</p>
+            <p>Read full release notes, then install and restart in one step on Windows, Mac and Linux (AppImage).</p>
             <button className="release-link" onClick={() => { close(); updates(); }}>Check for updates</button>
           </div>
         </section>

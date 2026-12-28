@@ -375,9 +375,15 @@ The offline **What’s new** popup appears once per installed version in each lo
 
 **Menu → About & updates** checks GitHub for a newer release. Startup checks are on by default. Turn off **Check for updates on startup** to check manually. A dot on the menu button indicates an available update. Open **Update Available** for the full notes, download size when available and installation options.
 
-On Windows, **Install Update** checks for pending work before downloading. You can cancel a download or retry after an error. CipherLoom verifies the downloaded executable against the release’s `CipherLoom.exe.sig` using the built-in public key before installing. A failed verification leaves the current version untouched.
+**Install Update** checks for pending work before downloading. You can cancel a download or retry after an error. CipherLoom verifies the download against the release’s matching `.sig` file using the built-in public key before installing. A failed verification leaves the current version untouched.
 
-The Windows updater keeps a versioned `.bak` copy beside the executable and launches the replacement directly without a command window. If the new process cannot start, it attempts to restore the previous executable. On macOS, Linux or releases without a signed Windows binary, choose **Release page** to download manually.
+| Platform | What the update replaces |
+|---|---|
+| Windows | `CipherLoom.exe`. A versioned `.bak` copy of the previous one stays beside it. |
+| macOS (Apple Silicon) | The whole `CipherLoom.app`. Keep it in **Applications**; an app opened from the disk image can't update itself. |
+| Linux | The `.AppImage` file, which keeps its filename. |
+
+If the new version can't start, CipherLoom puts the previous one back. `.deb` and `.rpm` installs need an administrator, so choose **Release page** to update those by hand, as for any release without a signed build for your platform. Versions up to 3.1.0 only update themselves on Windows: on a Mac or Linux, install the next release once by hand.
 
 ## Tech Stack
 
@@ -446,7 +452,7 @@ Losing the private key means installed copies can't auto-update to anything sign
 
 Update the offline highlights and tool list in `src/workspace/WhatsNew.tsx` for the new release. The popup uses the package version to decide when to appear.
 
-Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` and refresh both lockfiles. Add release notes in `docs/releases/v<version>.md` or let GitHub generate them. Merge to `master` after checks pass. When every build passes and no `v<version>` release exists yet, CI publishes the Windows, Linux and macOS ZIPs alongside `CipherLoom.exe` and `CipherLoom.exe.sig`. It refuses to publish if the three versions disagree or the Windows signature is missing.
+Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` and refresh both lockfiles. Add release notes in `docs/releases/v<version>.md` or let GitHub generate them. Merge to `master` after checks pass. When every build passes and no `v<version>` release exists yet, CI publishes the Windows, Linux and macOS ZIPs alongside the files the updater downloads: `CipherLoom.exe`, `CipherLoom-macos-arm64.app.tar.gz` and `CipherLoom-linux-x64.AppImage`, each with its `.sig`. It refuses to publish if the three versions disagree or a signature is missing.
 
 ## Project Structure
 

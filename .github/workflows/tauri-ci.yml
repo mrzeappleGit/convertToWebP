@@ -192,10 +192,35 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: npm run tauri build
 
+      # The files the in-app updater downloads. Their names are ASSET in src-tauri/src/updates.rs.
+      - name: Sign update (macOS and Linux)
+        if: matrix.platform != 'windows-latest' && env.UPDATE_SIGN == 'true'
+        run: |
+          mkdir updates
+          bundle=src-tauri/target/release/bundle
+          if [ "$RUNNER_OS" = macOS ]; then
+            file=updates/CipherLoom-macos-arm64.app.tar.gz
+            COPYFILE_DISABLE=1 tar -czf "$file" -C "$bundle/macos" CipherLoom.app
+          else
+            file=updates/CipherLoom-linux-x64.AppImage
+            cp "$bundle"/appimage/*.AppImage "$file"
+          fi
+          npx tauri signer sign "$file"
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.bundle-path }}
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.platform != 'windows-latest' && env.UPDATE_SIGN == 'true'
+        with:
+          name: update-${{ matrix.artifact }}
+          path: updates/*
+          if-no-files-found: error
 
   # Publishes a release when master's version has no release yet, so bumping the version is what ships
   release:
@@ -233,8 +258,11 @@ jobs:
         run: |
           tag=${{ steps.version.outputs.tag }}
           win=artifacts/CipherLoom-windows
-          # Without the .sig, the in-app updater can't auto-install this release
-          [ -f "$win/CipherLoom.exe.sig" ] || { echo "::error::CipherLoom.exe.sig missing; is TAURI_SIGNING_PRIVATE_KEY set?"; exit 1; }
+          updates=("$win/CipherLoom.exe" artifacts/update-CipherLoom-macos/CipherLoom-macos-arm64.app.tar.gz artifacts/update-CipherLoom-linux/CipherLoom-linux-x64.AppImage)
+          # Without its .sig, the in-app updater can't install a file from this release
+          for f in "${updates[@]}"; do
+            [ -f "$f" ] && [ -f "$f.sig" ] || { echo "::error::$f or its .sig is missing; is TAURI_SIGNING_PRIVATE_KEY set?"; exit 1; }
+          done
           (cd "$win" && zip -q -MM ../../CipherLoom-windows.zip CipherLoom.exe resources/ffmpeg.exe resources/cjpegli.exe resources/FFmpeg-LICENSE.txt resources/FFmpeg-README.txt)
           (cd artifacts/CipherLoom-linux && zip -qr ../../CipherLoom-linux.zip .)
           (cd artifacts/CipherLoom-macos && zip -qr ../../CipherLoom-macos.zip .)
@@ -243,4 +271,4 @@ jobs:
             notes=(--notes-file "docs/releases/$tag.md")
           fi
           gh release create "$tag" --title "CipherLoom $tag" --target "$GITHUB_SHA" "${notes[@]}" \
-            "$win/CipherLoom.exe" "$win/CipherLoom.exe.sig" CipherLoom-windows.zip CipherLoom-linux.zip CipherLoom-macos.zip
+            "${updates[@]}" "${updates[@]/%/.sig}" CipherLoom-windows.zip CipherLoom-linux.zip CipherLoom-macos.zip

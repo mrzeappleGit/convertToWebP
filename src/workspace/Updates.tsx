@@ -20,8 +20,8 @@ export function UpdatePanel({ updater, openUrl }: {
       {!checking && <>
         {info?.available && <>
           {info.downloadUrl
-            ? <p>Signed Windows update{info.downloadBytes ? " · " + size(info.downloadBytes) : ""}. CipherLoom will restart after installation.</p>
-            : <p>Download the build for your platform from the release page. Automatic installation requires a signed Windows build.</p>}
+            ? <p>Signed update{info.downloadBytes ? " · " + size(info.downloadBytes) : ""}. CipherLoom will restart after installation.</p>
+            : <p>This copy can’t install updates itself. Download the build for your platform from the release page.</p>}
           {info.releaseNotes && <div className="update-notes" tabIndex={0} aria-label="Release notes">{info.releaseNotes}</div>}
         </>}
         {info && !info.available && checkedAt && <p>Last checked at {checkedAt.toLocaleTimeString()}</p>}
