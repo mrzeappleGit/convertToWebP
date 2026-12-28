@@ -35,6 +35,12 @@ function state(item: Item) {
   if (item.path) return item.index === undefined ? "Added" : "Replaced";
 }
 
+/** The folder, or the closest one above it that still holds something. */
+function nearest(folder: string, items: { name: string }[]) {
+  while (folder && !items.some(item => item.name.startsWith(folder))) folder = parent(folder);
+  return folder;
+}
+
 /** An added file that was removed again changes nothing. */
 const isChange = (item: Item) => item.index === undefined ? !item.removed : !!state(item);
 
@@ -97,10 +103,7 @@ export function ZipEditor() {
     setSource(listing.source);
     setItems(listing.entries);
     // The open folder is gone if everything in it was removed.
-    setFolder(name => {
-      while (name && !listing.entries.some(entry => entry.name.startsWith(name))) name = parent(name);
-      return name;
-    });
+    setFolder(name => nearest(name, listing.entries));
     setQuery("");
     setError("");
   }
@@ -113,6 +116,8 @@ export function ZipEditor() {
 
   function change(next: Item[]) {
     setItems(next);
+    // Undoing the last addition to a new folder takes the folder away.
+    setFolder(name => nearest(name, next));
     setSaved(undefined);
     setError("");
   }
@@ -146,6 +151,12 @@ export function ZipEditor() {
     if (!paths.length) return;
     const additions = await invoke<Added[]>("zip_additions", { paths });
     if (!additions.length) throw Error("That folder has no files to add.");
+    const names = new Map<string, string>();
+    for (const { name } of additions) {
+      const twin = names.get(name.toLowerCase());
+      if (twin) throw Error(`Nothing was added, because ${twin} and ${name} would have the same name on Windows and Mac. Rename one first.`);
+      names.set(name.toLowerCase(), name);
+    }
     change(additions.reduce((all, item) => put(all, { ...item, name: folder + item.name }), items));
     setQuery("");
   }

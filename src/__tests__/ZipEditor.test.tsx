@@ -184,3 +184,21 @@ it("leaves a folder that saving emptied", async () => {
   await click("Update zip");
   expect(await screen.findByText(/^Adds to Web\./)).toBeVisible();
 });
+
+it("adds nothing when two new files have the same name", async () => {
+  await openZip();
+  chosen = ["D:\\Lee.jpg", "D:\\lee.JPG"];
+  await click("Add files");
+  expect(screen.getByRole("alert")).toHaveTextContent("Nothing was added, because Lee.jpg and lee.JPG");
+  expect(screen.getByText("No changes yet")).toBeVisible();
+});
+
+it("leaves a new folder when its only file is undone", async () => {
+  await openZip();
+  chosen = ["D:\\New/Zoe.jpg"];
+  await click("Add files");
+  fireEvent.click(screen.getByText("New"));
+  await click("Undo Zoe.jpg");
+  expect(screen.getByText(/^Adds to Press\./)).toBeVisible();
+  expect(screen.queryByText("New")).toBeNull();
+});
