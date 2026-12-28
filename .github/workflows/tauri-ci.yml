@@ -24,6 +24,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm test
 
   build:
@@ -76,7 +77,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            cmake libclang-dev \
+            cmake libclang-dev ffmpeg \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
@@ -145,6 +146,15 @@ jobs:
 
       - run: npm ci
 
+      - name: Locate libclang for Windows
+        if: matrix.platform == 'windows-latest'
+        run: echo "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
+
+      # Updater and file-safety code differs per platform, so test on each one
+      - name: Test the Rust backend
+        working-directory: src-tauri
+        run: cargo test --lib
+
       # Build with signing + notarization on macOS
       - name: Build (macOS signed + notarized)
         if: matrix.platform == 'macos-latest' && env.MAC_SIGN == 'true'
@@ -163,7 +173,6 @@ jobs:
       - name: Build (Windows)
         if: matrix.platform == 'windows-latest'
         run: |
-          $env:LIBCLANG_PATH = "$env:ProgramFiles\LLVM\bin"
           npm run tauri build -- --no-bundle
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item -LiteralPath src-tauri/target/release/app.exe -Destination src-tauri/target/release/CipherLoom.exe
