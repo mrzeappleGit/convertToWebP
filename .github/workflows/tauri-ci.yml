@@ -3,8 +3,16 @@ name: Tauri CI
 on:
   push:
     branches: [master]
+    paths-ignore: [README.md, 'docs/**']
   pull_request:
     branches: [master]
+    paths-ignore: [README.md, 'docs/**']
+
+# A newer push to a pull request replaces its running checks. Every push to
+# master gets its own group, so a release is never canceled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -22,7 +30,6 @@ jobs:
       - run: npm test
 
   build:
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -195,7 +202,7 @@ jobs:
 
   # Publishes a release when master's version has no release yet, so bumping the version is what ships
   release:
-    needs: build
+    needs: [test, build]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
