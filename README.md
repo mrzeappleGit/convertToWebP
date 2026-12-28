@@ -389,7 +389,7 @@ The offline **What’s new** popup appears once per installed version in each lo
 | macOS (Apple Silicon) | The whole `CipherLoom.app`. Keep it in **Applications**; an app opened from the disk image can't update itself. |
 | Linux | The `.AppImage` file, which keeps its filename. |
 
-If the new version can't be opened, CipherLoom puts the previous one back. On macOS and Linux, the previous one also stays beside it as a `.bak` copy until the new version's window has loaded. If the new version never gets that far, remove it and rename the `.bak` copy to the original name. `.deb` and `.rpm` installs need an administrator, so choose **Release page** to update those by hand, as for any release without a signed build for your platform. Versions up to 3.1.0 only update themselves on Windows: on a Mac or Linux, install the next release once by hand.
+If the new version can't be opened, CipherLoom puts the previous one back. On macOS and Linux, the previous one also stays beside it as a `.bak` copy until the new version's window has loaded. If the new version never gets that far, remove it and rename the `.bak` copy to the original name. `.deb` and `.rpm` installs need an administrator, so choose **Release page** to update those by hand, as for any release without a signed build for your platform. Versions up to 3.1.0 only update themselves on Windows: on a Mac or Linux, install 3.2.0 once by hand.
 
 ## Tech Stack
 
