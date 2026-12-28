@@ -23,6 +23,13 @@ export function WhatsNew({ close, themes, updates }: {
         <button className="wwk-iconbtn" aria-label="Close what’s new" onClick={close}><Icon name="close" /></button>
       </div>
       <div className="release-body">
+        <section>
+          <Icon name="comments" size={20} />
+          <div><h3>New in 3.1: Word Comment Remover</h3>
+            <p>Save a copy of a Word document without its comments and replies. Your original stays as it is.</p>
+            <button className="release-link" onClick={() => { close(); dispatch({ open: "comments" }); }}>Open Word Comment Remover</button>
+          </div>
+        </section>
         <div className="news-feature">
           <Icon name="palette" size={24} />
           <div><h3>Make CipherLoom your own</h3>
@@ -32,7 +39,7 @@ export function WhatsNew({ close, themes, updates }: {
         </div>
         <section>
           <Icon name="All tools" size={20} />
-          <div><h3>{additions.length} new tools, {tools.length} in all</h3>
+          <div><h3>{additions.length} new tools since 2.5, {tools.length} in all</h3>
             <p>Remove backgrounds, caption videos, compare files, format code and prepare assets for the web. Optional AI models run locally.</p>
             <details>
               <summary>Browse the new tools</summary>
