@@ -13,6 +13,7 @@ mod screenshot;
 mod variants;
 mod watermark;
 mod captions;
+mod docx;
 mod exports;
 mod metadata;
 mod media;
@@ -1171,6 +1172,7 @@ pub fn run() {
             exports::read_utf8,
             exports::read_document, exports::publish_document,
             metadata::inspect_metadata, metadata::clean_photo,
+            docx::remove_comments,
             assets::encode_raster, assets::decode_raster, assets::save_raster,
             assets::validate_raster_file, assets::prepare_comparison,
             library::save_record,

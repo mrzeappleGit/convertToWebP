@@ -50,6 +50,7 @@ reqwest = { version = "0.12", features = ["json", "stream"] }
 futures-util = "0.3"
 dirs = "6"
 minisign-verify = "0.3.0"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }

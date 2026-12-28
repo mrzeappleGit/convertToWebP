@@ -26,7 +26,7 @@ it("opens the installed version's offline tour once and reopens it from the menu
   const view = render(<App />);
   const tour = screen.getByRole("dialog", { name: "What’s new" });
   expect(tour).toHaveTextContent(pkg.version);
-  expect(tour).toHaveTextContent("24 new tools");
+  expect(tour).toHaveTextContent("25 new tools");
   fireEvent.click(within(tour).getByText("Browse the new tools"));
   fireEvent.click(within(tour).getByText("JSON Formatter"));
   expect(screen.queryByRole("dialog")).toBeNull();

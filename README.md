@@ -2,7 +2,7 @@
 
 ![CipherLoom](branding/CipherLoomBanner.png)
 
-A desktop toolkit for web developers, designers and content creators. Use 32 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Connect tools in [workflows](#automation), save presets and brand kits, or watch a folder for new files. Built with Tauri, React and Rust.
+A desktop toolkit for web developers, designers and content creators. Use 33 tools locally to prepare website assets, format code, create QR codes, and turn video into GIFs, thumbnails or audio. Connect tools in [workflows](#automation), save presets and brand kits, or watch a folder for new files. Built with Tauri, React and Rust.
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -180,6 +180,10 @@ On Windows, capture a still of the displays, or open a screenshot on any platfor
 ### Metadata Inspector
 
 Open a photo up to 64 MiB or inspect an audio or video file. **Save cleaned copy** supports static JPEG, PNG and WebP. The app verifies the staged copy before publishing it. Review the removed and retained fields. By default the cleaned copy keeps visual orientation. Applying rotation directly to pixels requires re-encoding and may reduce quality. Removing embedded color profiles may change color-managed display. Inspect the photo itself before sharing, as metadata cleanup leaves visible content such as faces and street signs intact.
+
+### Word Comment Remover
+
+Open a `.docx` file up to 64 MiB to see how many comments it has, then choose **Save copy without comments**. The copy drops comments, replies, commenter profiles and pictures used only in comments. Tracked changes stay, with their authors' names. The original file is never changed. Password-protected and digitally signed documents and older `.doc` files are unsupported.
 
 ### Image Comparison
 
