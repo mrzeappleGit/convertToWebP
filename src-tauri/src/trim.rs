@@ -154,8 +154,10 @@ pub(crate) fn stage_join(
     let seconds = frame_count as f64 / FPS as f64;
     media::encode_job(&mut cmd, &file, task, seconds).map_err(|error| {
         // The null muxer may report EOF before the global stream check runs.
+        // Before 5.1, FFmpeg's tpad filter crashes when it has no frame to clone.
         if error.to_ascii_lowercase().contains("empty output stream")
             || (error.contains("wrapped_avframe") && error.contains("before EOF"))
+            || error.contains("SIGSEGV")
         {
             "A selected range contains no video frame. Extend the range or move its in point."
                 .into()

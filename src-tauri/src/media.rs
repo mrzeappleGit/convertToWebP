@@ -348,7 +348,12 @@ pub(crate) fn encode_job(
             .len()
             == 0
     {
-        return Err(format!("Could not encode media. {}", diagnostic(&errors)));
+        let mut reason = diagnostic(&errors);
+        if reason.is_empty() {
+            // A crashed FFmpeg prints nothing.
+            reason = status.to_string();
+        }
+        return Err(format!("Could not encode media. {reason}"));
     }
     Ok(())
 }
