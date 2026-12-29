@@ -150,9 +150,18 @@ jobs:
         if: matrix.platform == 'windows-latest'
         run: echo "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
 
+      # Some tests run ffmpeg from PATH. Linux installs its own.
+      - name: Put the bundled FFmpeg on PATH
+        if: matrix.platform != 'ubuntu-22.04'
+        shell: bash
+        run: echo "$GITHUB_WORKSPACE/resources" >> "$GITHUB_PATH"
+
       # Updater and file-safety code differs per platform, so test on each one
       - name: Test the Rust backend
         working-directory: src-tauri
+        env:
+          # The default macOS temp folder is behind a link, which Watch Folders refuses
+          TMPDIR: ${{ runner.temp }}
         run: cargo test --lib
 
       # Build with signing + notarization on macOS
