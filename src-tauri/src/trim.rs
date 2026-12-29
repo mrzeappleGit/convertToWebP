@@ -16,6 +16,21 @@ fn even(value: f64) -> u32 {
     (value / 2.).floor().max(1.) as u32 * 2
 }
 
+/// True only when FFmpeg reads the whole range cleanly and finds no picture in it.
+fn is_empty_range(exe: &Path, clip: &Clip) -> bool {
+    let duration = clip.end - clip.start;
+    media::ffmpeg_command(exe)
+        .args(["-v", "error", "-xerror", "-ss"])
+        .arg(format!("{}ms", clip.start))
+        .arg("-t")
+        .arg(format!("{duration}ms"))
+        .args(["-i", &clip.path, "-map", "0:V:0", "-frames:v", "1", "-vf"])
+        .arg(format!("trim=end={duration}ms,scale=2:2"))
+        .args(["-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .is_ok_and(|out| out.status.success() && out.stdout.is_empty())
+}
+
 fn write_join(exe: &Path, clips: &[Clip], target: &Path, task: &Job) -> Result<String, String> {
     let file = stage_join(exe, clips, target, task)?;
     let path = task.publish(file, target)?;
@@ -154,8 +169,11 @@ pub(crate) fn stage_join(
     let seconds = frame_count as f64 / FPS as f64;
     media::encode_job(&mut cmd, &file, task, seconds).map_err(|error| {
         // The null muxer may report EOF before the global stream check runs.
+        // Before 5.1, FFmpeg's tpad filter crashes when it has no frame to clone.
+        // Other crashes look the same, so check that a range really is empty.
         if error.to_ascii_lowercase().contains("empty output stream")
             || (error.contains("wrapped_avframe") && error.contains("before EOF"))
+            || (error.contains("SIGSEGV") && clips.iter().any(|clip| is_empty_range(exe, clip)))
         {
             "A selected range contains no video frame. Extend the range or move its in point."
                 .into()
@@ -345,6 +363,12 @@ mod tests {
         let error = write_join(ffmpeg(), &empty, &gap, &task).unwrap_err();
         assert!(error.contains("no video frame"), "{error}");
         assert!(!gap.exists());
+        assert!(is_empty_range(ffmpeg(), &empty[1]));
+        assert!(!is_empty_range(ffmpeg(), &empty[0]));
+        assert!(!is_empty_range(
+            ffmpeg(),
+            &clip(&path("missing.mp4"), 0, 1000)
+        ));
         let short = [
             clip(&source, 0, 1000),
             clip(&rotated, 0, 34),

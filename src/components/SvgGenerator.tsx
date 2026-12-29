@@ -108,7 +108,7 @@ export function SvgGenerator() {
     setZoom(newZoom);
   };
   const wheelRef = useRef(handleWheel);
-  wheelRef.current = handleWheel;
+  useLayoutEffect(() => { wheelRef.current = handleWheel; });
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;

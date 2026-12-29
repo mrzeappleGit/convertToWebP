@@ -165,7 +165,8 @@ export function ImageCropper() {
     if (aspect === "free") return r;
     const [aw, ah] = aspect.split(":").map(Number);
     const ratio = aw / ah;
-    let { x, y, w, h } = r;
+    const { w } = r;
+    let { x, y, h } = r;
     const m = getMetrics();
     if (!m) return r;
     const newH = w / ratio;
@@ -180,7 +181,7 @@ export function ImageCropper() {
   }, [aspect, getMetrics]);
 
   // ── Mouse handlers ──────────────────────────────────────
-  const getHitZone = useCallback((cx: number, cy: number): string | null => {
+  const getHitZone = useCallback((cx: number, cy: number) => {
     if (!crop) return null;
     const tl = origToCanvas(crop.x, crop.y);
     const br = origToCanvas(crop.x + crop.w, crop.y + crop.h);
@@ -211,7 +212,7 @@ export function ImageCropper() {
 
     const zone = getHitZone(cx, cy);
     if (zone && crop) {
-      dragState.current = { type: zone as any, startMouse: { x: cx, y: cy }, startCrop: { ...crop } };
+      dragState.current = { type: zone, startMouse: { x: cx, y: cy }, startCrop: { ...crop } };
     } else {
       // Create new crop
       const oc = canvasToOrig(cx, cy);
@@ -270,7 +271,7 @@ export function ImageCropper() {
       x = Math.max(0, x); y = Math.max(0, y);
       w = Math.min(m.ow - x, w); h = Math.min(m.oh - y, h);
       const anchor = ds.type.includes("n") ? "br" : "tl";
-      newCrop = enforceAspect({ x, y, w, h }, anchor as any);
+      newCrop = enforceAspect({ x, y, w, h }, anchor);
     }
 
     setCrop(newCrop);

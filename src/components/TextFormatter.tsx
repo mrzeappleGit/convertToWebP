@@ -21,7 +21,7 @@ function transformText(input: string, mode: string): string {
       return (parts[0]?.toLowerCase() ?? "") + parts.slice(1).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join("");
     }
     case "kebab-case": return input.toLowerCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-    case "snake_case": return input.toLowerCase().replace(/[\s\-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+    case "snake_case": return input.toLowerCase().replace(/[\s-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
     default: return input;
   }
 }

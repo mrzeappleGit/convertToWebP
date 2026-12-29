@@ -7,7 +7,7 @@ globalThis.ResizeObserver = class {
   observe() {}
   unobserve() {}
   disconnect() {}
-} as any;
+};
 
 describe("SvgGenerator", () => {
   it("renders shape selector pills", () => {

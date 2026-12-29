@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { deepMerge } from "../useSettings";
 
 // Test the settings defaults and merge logic directly
 describe("Settings", () => {
@@ -11,18 +12,6 @@ describe("Settings", () => {
   });
 
   it("deep merge preserves existing keys", () => {
-    function deepMerge(target: any, source: any): any {
-      const out = { ...target };
-      for (const key of Object.keys(source)) {
-        if (source[key] && typeof source[key] === "object" && !Array.isArray(source[key])) {
-          out[key] = deepMerge(target[key] || {}, source[key]);
-        } else {
-          out[key] = source[key];
-        }
-      }
-      return out;
-    }
-
     const defaults = { theme: "atelier", converter: { format: "WebP", quality: 82 } };
     const stored = { theme: "cobalt", converter: { quality: 50 } };
     const result = deepMerge(defaults, stored);
@@ -33,18 +22,6 @@ describe("Settings", () => {
   });
 
   it("deep merge handles missing sections in stored data", () => {
-    function deepMerge(target: any, source: any): any {
-      const out = { ...target };
-      for (const key of Object.keys(source)) {
-        if (source[key] && typeof source[key] === "object" && !Array.isArray(source[key])) {
-          out[key] = deepMerge(target[key] || {}, source[key]);
-        } else {
-          out[key] = source[key];
-        }
-      }
-      return out;
-    }
-
     const defaults = { theme: "atelier", converter: { format: "WebP" }, renamer: { slug: true } };
     const stored = { theme: "forest" }; // no converter or renamer
     const result = deepMerge(defaults, stored);
@@ -55,18 +32,6 @@ describe("Settings", () => {
   });
 
   it("deep merge handles empty stored data", () => {
-    function deepMerge(target: any, source: any): any {
-      const out = { ...target };
-      for (const key of Object.keys(source)) {
-        if (source[key] && typeof source[key] === "object" && !Array.isArray(source[key])) {
-          out[key] = deepMerge(target[key] || {}, source[key]);
-        } else {
-          out[key] = source[key];
-        }
-      }
-      return out;
-    }
-
     const defaults = { theme: "atelier", converter: { format: "WebP", quality: 82 } };
     const result = deepMerge(defaults, {});
     expect(result).toEqual(defaults);
