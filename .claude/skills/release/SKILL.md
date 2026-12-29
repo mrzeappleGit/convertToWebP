@@ -30,11 +30,11 @@ If the owner is in a hurry, say early that publishing alone takes about 15 minut
 
 ## Stop
 
-Report the pull request link, the check results, the What's new text and anything not tested. Ask: "Merge this and publish <version> to everyone?" Then end the turn.
+Report the pull request link, its latest commit (`gh pr view <number> --json headRefOid`), the check results, the What's new text and anything not tested. Ask: "Merge this and publish <version> to everyone?" Then end the turn.
 
 ## After the yes
 
-7. `gh pr merge <number> --merge`, then `gh run watch <run-id> --exit-status` on the `master` run. CI creates the tag and the release. If the run fails, report it. A fix is a new pull request and needs its own yes.
+7. `gh pr merge <number> --merge --match-head-commit <the full commit you reported>`. If GitHub refuses because the commit changed, stop and ask for a new yes. Then `gh run watch <run-id> --exit-status` on the `master` run. CI creates the tag and the release. If the run fails, report it. A fix is a new pull request and needs its own yes.
 8. `gh release view v<version> --json isDraft,assets` must show a published release with these 9 files, and `gh release list` must mark it Latest, because the updater reads that:
    - `CipherLoom.exe`, `CipherLoom-macos-arm64.app.tar.gz`, `CipherLoom-linux-x64.AppImage`, and a `.sig` for each
    - `CipherLoom-windows.zip`, `CipherLoom-macos.zip`, `CipherLoom-linux.zip`
